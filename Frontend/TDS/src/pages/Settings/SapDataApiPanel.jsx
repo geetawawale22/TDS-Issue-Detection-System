@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import {
   ArrowRight, CheckCircle2, ChevronLeft, ChevronRight, Code2, Download, Eye,
-  FileText, Loader2, Plus, RotateCcw, ShieldCheck, Square, Table2, X, Zap,
+  FileText, Loader2, Plus, RotateCcw, Search, ShieldCheck, Square, Table2, X, Zap,
 } from 'lucide-react'
 import { fetchSapDataConfig, getLatestSapAnalysisJob, importLdcFromSap, querySapTable } from '@/services/sapDataService'
 import {
@@ -171,6 +171,25 @@ function savedFilters(value) {
   }
 }
 
+/**
+ * Search condition over the whole pull: a row matches when any of ``columns``
+ * contains any of ``terms`` (ignoring case). Values of every type are compared
+ * as text, so a document number matches whether the view stores it as a
+ * number or a string. Returns '' when there is nothing to search.
+ */
+function searchCondition(terms, columns) {
+  const names = columns.filter((name) => COLUMN_NAME.test(name))
+  if (!terms.length || !names.length) return ''
+  const likes = terms.flatMap((term) => {
+    const pattern = quote(`%${term.toLowerCase()}%`)
+    return names.map((name) => `LOWER(CAST(${name} AS STRING)) LIKE ${pattern}`)
+  })
+  return `(${likes.join(' OR ')})`
+}
+
+// Leaves room under the backend's 20,000-character limit for the filters.
+const SEARCH_CONDITION_MAX = 15000
+
 /** The otherConditions string the API filters on, built from the form. */
 function buildConditions({ table, companyCode, filters, knownFields }) {
   const spec = TABLES[table]
@@ -281,6 +300,27 @@ export default function SapDataApiPanel() {
   const knownFields = fieldsByTable[tableName]
   const conditions = buildConditions({ table, companyCode, filters, knownFields })
   const columns = useMemo(() => fieldNames(result?.rows || []), [result])
+  // Search over all the rows the filters match (run by the API, paged like the
+  // preview). The "Duplicate rows" tab shows rows on the page shown that
+  // repeat another row in full, copies side by side.
+  const [rowSearch, setRowSearch] = useState('')
+  const [searchColumn, setSearchColumn] = useState('') // '' = every column
+  const [rowsTab, setRowsTab] = useState('all') // 'all' | 'duplicates'
+  const indexedRows = useMemo(() => {
+    const rows = result?.rows || []
+    const keys = rows.map((row) => JSON.stringify(columns.map((name) => displayValue(row[name]))))
+    const counts = new Map()
+    keys.forEach((key) => counts.set(key, (counts.get(key) || 0) + 1))
+    return rows.map((row, index) => ({ row, index, key: keys[index], copies: counts.get(keys[index]) }))
+  }, [result, columns])
+  const duplicateItems = useMemo(() => {
+    const items = indexedRows.filter((item) => item.copies > 1)
+    // Copies of one row next to each other, groups in the order they first appear.
+    const firstSeen = new Map()
+    items.forEach((item) => { if (!firstSeen.has(item.key)) firstSeen.set(item.key, item.index) })
+    return items.sort((a, b) => firstSeen.get(a.key) - firstSeen.get(b.key) || a.index - b.index)
+  }, [indexedRows])
+  const shownRows = rowsTab === 'duplicates' ? duplicateItems : indexedRows
   const total = totalFromMeta(result?.meta)
   const ready = Boolean(config?.configured && tableName) && !busy
   const canProcess = ready && !(spec?.action === 'analyse' && jobRunning)
@@ -352,7 +392,40 @@ export default function SapDataApiPanel() {
     if (!tableName) return
     setBusy('preview')
     const otherConditions = await conditionsForQuery()
-    fetchPage({ table: tableName, pageNo: 1, pageSize, otherConditions })
+    // A new preview starts without a search; its filters are what a search narrows.
+    setRowSearch('')
+    fetchPage({ table: tableName, pageNo: 1, pageSize, otherConditions, baseConditions: otherConditions, search: '' })
+  }
+
+  // Search all rows the previewed filters match, not just the page shown.
+  function runSearch(event) {
+    event?.preventDefault()
+    if (!lastQuery || busy) return
+    const base = lastQuery.baseConditions ?? lastQuery.otherConditions
+    const terms = [...new Set(splitValues(rowSearch))]
+    const searchIn = searchColumn ? [searchColumn] : [...(fieldsByTable[lastQuery.table] || columns)]
+    const clause = searchCondition(terms, searchIn)
+    if (terms.length && !clause) {
+      setError('Preview some rows first, so the search knows the columns of this view.')
+      return
+    }
+    if (clause.length > SEARCH_CONDITION_MAX) {
+      setError(
+        `Too many values to search in every column at once (${terms.length}). `
+        + 'Pick one column to search in, or use the Document no. / Vendor code filters above.',
+      )
+      return
+    }
+    const otherConditions = [base, clause].filter(Boolean).join(' AND ')
+    fetchPage({ ...lastQuery, pageNo: 1, otherConditions, baseConditions: base, search: terms.join(', ') })
+  }
+
+  function clearSearch() {
+    setRowSearch('')
+    if (lastQuery?.search) {
+      const base = lastQuery.baseConditions ?? ''
+      fetchPage({ ...lastQuery, pageNo: 1, otherConditions: base, search: '' })
+    }
   }
 
   async function process() {
@@ -593,6 +666,7 @@ export default function SapDataApiPanel() {
               <span>
                 {Number(job.rowsFetched || 0).toLocaleString('en-IN')} rows fetched
                 {job.expectedRows ? ` of ${Number(job.expectedRows).toLocaleString('en-IN')}` : ''}
+                {job.duplicateRows ? ` · ${Number(job.duplicateRows).toLocaleString('en-IN')} repeated rows dropped` : ''}
                 {job.batchesTotal > 1 ? ` · batch ${Math.min(job.batchesDone + 1, job.batchesTotal)} of ${job.batchesTotal}` : ''}
                 {' · '}{elapsedText(job.elapsedSeconds)}
               </span>
@@ -611,6 +685,11 @@ export default function SapDataApiPanel() {
         )}
         {job && (job.status === 'failed' || job.status === 'stopped') && (
           <div className="sap-api-error" role="alert">{job.error || 'The analysis did not finish.'}</div>
+        )}
+        {job?.status === 'done' && job.warning && (
+          <div className="sap-api-partial-warning" role="status">
+            <strong>Partial data analysed.</strong> {job.warning}
+          </div>
         )}
 
         {processed?.kind === 'analyse' && (
@@ -666,6 +745,63 @@ export default function SapDataApiPanel() {
               <button className="btn btn-outline sap-api-btn" type="button" onClick={downloadRowsJson} disabled={!result.rowCount}><Download size={14} />JSON</button>
             </div>
           </div>
+          {lastQuery && (
+            <form className="sap-api-row-search" onSubmit={runSearch}>
+              <select
+                className="sap-api-control sap-api-search-column"
+                value={searchColumn}
+                onChange={(e) => setSearchColumn(e.target.value)}
+                aria-label="Column to search in"
+              >
+                <option value="">All columns</option>
+                {[...(fieldsByTable[lastQuery.table] || columns)].map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+              <label className="sap-api-search-box">
+                <Search size={14} aria-hidden="true" />
+                <input
+                  type="search"
+                  className="sap-api-control"
+                  value={rowSearch}
+                  onChange={(e) => setRowSearch(e.target.value)}
+                  placeholder="Search all rows of these filters · document no., vendor, PAN… paste several to find any"
+                  aria-label="Search all rows matching the filters"
+                />
+                {rowSearch && (
+                  <button type="button" className="sap-api-search-clear" onClick={clearSearch} aria-label="Clear search">
+                    <X size={13} />
+                  </button>
+                )}
+              </label>
+              <button className="btn btn-outline sap-api-btn" type="submit" disabled={!!busy || (!rowSearch.trim() && !lastQuery.search)}>
+                {busy === 'preview' ? <Loader2 size={14} className="spin" /> : <Search size={14} />}
+                Search
+              </button>
+              {lastQuery.search && (
+                <span className="sap-api-search-count">
+                  Showing matches for “{lastQuery.search.length > 60 ? `${lastQuery.search.slice(0, 60)}…` : lastQuery.search}” across all rows
+                </span>
+              )}
+            </form>
+          )}
+          {result.rowCount > 0 && (
+            <div className="sap-api-row-tabs" role="tablist" aria-label="Rows shown">
+              <button
+                type="button" role="tab" aria-selected={rowsTab === 'all'}
+                className={`sap-api-row-tab${rowsTab === 'all' ? ' is-active' : ''}`}
+                onClick={() => setRowsTab('all')}
+              >
+                All rows <span className="sap-api-row-tab-count">{indexedRows.length.toLocaleString('en-IN')}</span>
+              </button>
+              <button
+                type="button" role="tab" aria-selected={rowsTab === 'duplicates'}
+                className={`sap-api-row-tab${rowsTab === 'duplicates' ? ' is-active' : ''}`}
+                onClick={() => setRowsTab('duplicates')}
+                title="Rows identical in every column to another row on the page shown"
+              >
+                Duplicate rows <span className="sap-api-row-tab-count">{duplicateItems.length.toLocaleString('en-IN')}</span>
+              </button>
+            </div>
+          )}
           {result.rowCount > 0 && (
             <div className="data-table-wrapper sap-api-rows">
               <table className="data-table">
@@ -673,12 +809,17 @@ export default function SapDataApiPanel() {
                   <tr><th>#</th>{columns.map((name) => <th key={name}>{name}</th>)}</tr>
                 </thead>
                 <tbody>
-                  {result.rows.map((row, index) => (
-                    <tr key={index}>
-                      <td>{firstRow + index}</td>
+                  {shownRows.map(({ row, index, copies }) => (
+                    <tr key={index} className={copies > 1 ? 'sap-api-dup-row' : undefined}>
+                      <td title={copies > 1 ? `This exact row appears ${copies} times on this page` : undefined}>
+                        {firstRow + index}{copies > 1 && <span className="sap-api-dup-tag">×{copies}</span>}
+                      </td>
                       {columns.map((name) => <td key={name} className="font-mono">{displayValue(row[name])}</td>)}
                     </tr>
                   ))}
+                  {!shownRows.length && (
+                    <tr><td colSpan={columns.length + 1} className="sap-api-no-match">No duplicate rows on this page: every row differs from the others in at least one column.</td></tr>
+                  )}
                 </tbody>
               </table>
             </div>

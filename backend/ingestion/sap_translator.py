@@ -387,6 +387,18 @@ def _is_unused_withholding_row(get) -> bool:
     )
 
 
+def _withholding_section(get) -> str:
+    return str(get("tds_section_code") or get("tds_section") or "").strip().upper()
+
+
+def _carries_tds(get) -> bool:
+    return abs(_safe_float(get("tds_amount")) or 0.0) > _TDS_ZERO_TOLERANCE
+
+
+# A withholding row at or below this (₹) carries no TDS.
+_TDS_ZERO_TOLERANCE = 0.5
+
+
 def drop_unused_withholding_rows(raw_rows: List[dict]) -> tuple[List[dict], int]:
     """Drop SAP rows for withholding types that do not apply to their line.
 
@@ -398,11 +410,22 @@ def drop_unused_withholding_rows(raw_rows: List[dict]) -> tuple[List[dict], int]
     the vendor's invoice count, and does not match its issue on screen.
 
     A line whose rows are all unused keeps one row, with the withholding type
-    cleared, as the Excel export shows such a line. Returns (rows, dropped).
+    cleared, as the Excel export shows such a line.
+
+    Also dropped: a withholding type with its code and base but no TDS, when
+    another withholding type on the same line, for the same section, carries
+    the TDS. E.g. 194Q set up as LI (deducted at invoice, ₹675) and LP (at
+    payment, ₹0 on the invoice): the line's TDS is the LI row's, and the LP
+    row alone would read as "TDS Not Deducted — Amount Zero" and add the
+    line's base to the vendor's threshold a second time.
+
+    Returns (rows, dropped).
     """
     readers = [_row_reader(row) for row in raw_rows]
     line_keys = []
     lines_with_applicable_row = set()
+    # Line -> sections of its withholding rows that carry TDS.
+    tds_sections_by_line: dict[tuple, set[str]] = {}
     for get in readers:
         doc = str(get("doc_number") or "").strip()
         key = (
@@ -414,11 +437,24 @@ def drop_unused_withholding_rows(raw_rows: List[dict]) -> tuple[List[dict], int]
         line_keys.append(key)
         if key is not None and not _is_unused_withholding_row(get):
             lines_with_applicable_row.add(key)
+        if key is not None and str(get("withholding_tax_type") or "").strip() and _carries_tds(get):
+            tds_sections_by_line.setdefault(key, set()).add(_withholding_section(get))
+
+    def covered_by_another_type(get, key) -> bool:
+        if key is None or key not in tds_sections_by_line:
+            return False
+        if not str(get("withholding_tax_type") or "").strip() or _carries_tds(get):
+            return False
+        section = _withholding_section(get)
+        return not section or section in tds_sections_by_line[key]
 
     kept: List[dict] = []
     kept_unused_lines = set()
     dropped = 0
     for row, get, key in zip(raw_rows, readers, line_keys):
+        if covered_by_another_type(get, key):
+            dropped += 1
+            continue
         if key is None or not _is_unused_withholding_row(get):
             kept.append(row)
             continue

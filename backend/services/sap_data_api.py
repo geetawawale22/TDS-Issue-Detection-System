@@ -21,6 +21,7 @@ TDS analysis comes once the structure is confirmed; Excel uploads stay.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import time
 from dataclasses import dataclass, field
@@ -152,31 +153,85 @@ def query(table: str, page_no: int = 1, page_size: int = 1000, other_conditions:
 MAX_FETCH_ROWS = 500_000
 
 
+class RowDeduplicator:
+    """Drops rows already seen in this pull (identical in every field).
+
+    Paging without a fixed sort order can return one row on two pages (and
+    leave another out). A view row is one withholding entry of one SAP line,
+    so two rows identical in every field are the same entry sent twice.
+    Keeps a 16-byte digest per row, not the row.
+    """
+
+    def __init__(self) -> None:
+        self._seen: set[bytes] = set()
+        self.repeated = 0
+
+    @staticmethod
+    def _digest(row: dict[str, Any]) -> bytes:
+        text = repr(sorted((str(key), repr(value)) for key, value in row.items()))
+        return hashlib.blake2b(text.encode("utf-8"), digest_size=16).digest()
+
+    def new_rows(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        fresh = []
+        for row in rows:
+            digest = self._digest(row)
+            if digest in self._seen:
+                self.repeated += 1
+                continue
+            self._seen.add(digest)
+            fresh.append(row)
+        return fresh
+
+
 def fetch_all(table: str, other_conditions: str = "", page_size: int = MAX_PAGE_SIZE, max_rows: int = MAX_FETCH_ROWS) -> list[dict[str, Any]]:
     """Every row of ``table`` matching ``other_conditions``, page by page.
 
     Stops at the first short page, or when the API's total (if it sends one)
     is reached. Raises SapDataApiError if more than ``max_rows`` match, so a
-    missing filter does not silently analyse a partial table.
+    missing filter does not silently analyse a partial table. A row sent
+    again on a later page is dropped, and if fewer rows than the API's total
+    arrive, SapDataApiError is raised instead of returning part of the data.
     """
     rows: list[dict[str, Any]] = []
+    seen = RowDeduplicator()
+    received = 0
+    total = None
     page_no = 1
     previous_first: dict[str, Any] | None = None
+    stop = ""
     while True:
         page = query(table, page_no, page_size, other_conditions)
+        page_total = _total(page.meta)
+        if page_total is not None:
+            total = page_total
         # An API that ignores PageNo would return page 1 forever.
         if page.rows and page_no > 1 and page.rows[0] == previous_first:
+            stop = f"page {page_no} started with the same row as page {page_no - 1}"
             break
-        rows.extend(page.rows)
+        received += len(page.rows)
+        rows.extend(seen.new_rows(page.rows))
         if len(rows) > max_rows:
             raise SapDataApiError(
                 f"More than {max_rows:,} rows match these filters. Narrow them (company code, date range) and try again."
             )
-        total = _total(page.meta)
-        if len(page.rows) < page_size or not page.rows or (total is not None and len(rows) >= total):
+        if not page.rows:
+            stop = f"page {page_no} was empty"
+            break
+        if len(page.rows) < page_size:
+            stop = f"page {page_no} had {len(page.rows):,} rows (a full page is {page_size:,})"
+            break
+        if total is not None and received >= total:
+            stop = f"the API's total of {total:,} rows was reached"
             break
         previous_first = page.rows[0]
         page_no += 1
+    if total is not None and len(rows) < total:
+        repeated = f" {seen.repeated:,} rows came twice." if seen.repeated else ""
+        raise SapDataApiError(
+            f"SAP returned only {len(rows):,} of {total:,} rows: fetching stopped because {stop}.{repeated} "
+            "The SAP API is not giving every row exactly once across pages (its paged query needs a fixed "
+            "sort order by a unique key). Narrow the date range, or ask the SAP API team to fix the sort order."
+        )
     return rows
 
 

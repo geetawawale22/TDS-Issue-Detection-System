@@ -83,6 +83,8 @@ async function poll(jobId) {
       if (job.status === 'done' && saved?.jobId === jobId) {
         try {
           await applyFinished(job, saved.label)
+          // E.g. SAP sent fewer unique rows than its total: the result covers only part of the pull.
+          if (job.warning) toast(job.warning, { icon: '⚠️', duration: 20000 })
         } catch (err) {
           toast.error(`The analysis finished but its result could not be loaded: ${err.message}`)
         }

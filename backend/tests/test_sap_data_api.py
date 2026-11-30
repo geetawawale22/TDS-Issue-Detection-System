@@ -104,6 +104,24 @@ def test_fetch_all_refuses_more_than_the_cap(monkeypatch):
         sap_data_api.fetch_all("T", page_size=2, max_rows=5)
 
 
+def test_fetch_all_drops_a_row_repeated_on_a_later_page(monkeypatch):
+    pages = {1: [{"n": 1}, {"n": 2}], 2: [{"n": 2}, {"n": 3}], 3: [{"n": 4}]}
+    monkeypatch.setattr(sap_data_api, "query", lambda t, page_no, *a: sap_data_api.SapPage(rows=pages[page_no]))
+    assert [row["n"] for row in sap_data_api.fetch_all("T", page_size=2)] == [1, 2, 3, 4]
+
+
+def test_fetch_all_refuses_a_pull_short_of_the_api_total(monkeypatch):
+    # Unstable paging: row 2 comes twice and row 4 never, though the count says 4.
+    pages = {1: [{"n": 1}, {"n": 2}], 2: [{"n": 2}, {"n": 3}]}
+    monkeypatch.setattr(
+        sap_data_api, "query",
+        lambda t, page_no, *a: sap_data_api.SapPage(rows=pages[page_no], meta={"totalCount": 4}),
+    )
+    with pytest.raises(SapDataApiError, match="only 3 of 4 rows") as error:
+        sap_data_api.fetch_all("T", page_size=2)
+    assert "1 rows came twice" in error.value.message
+
+
 def test_analyse_runs_api_rows_through_the_upload_analysis_and_saves_the_run(monkeypatch):
     import json
 
@@ -169,6 +187,26 @@ def test_line_with_only_unused_withholding_rows_keeps_one_row_without_a_type():
     assert len(kept) == 1 and kept[0]["Withholding_Tax_Type"] is None
     # The input rows are not changed.
     assert rows[0]["Withholding_Tax_Type"] == "II"
+
+
+def test_zero_withholding_type_is_dropped_when_another_type_on_the_line_carries_the_tds():
+    from ingestion.sap_translator import drop_unused_withholding_rows
+
+    # 194Q set up as LP (at payment, nothing on the invoice) and LI (at invoice).
+    rows = [
+        _wht_row("3182751170", 1, "LP", "L1", -674287.64, 0, TDS_Section="194Q"),
+        _wht_row("3182751170", 1, "LI", "L1", -674287.64, -675, TDS_Section="194Q"),
+        # Same zero entry on a line where no other type carries TDS: kept, so it is still checked.
+        _wht_row("3182751171", 1, "LP", "L1", -1000, 0, TDS_Section="194Q"),
+        # Zero entry for another section than the one deducted: kept.
+        _wht_row("3182751172", 1, "CI", "C1", -1000, 0, TDS_Section="194C"),
+        _wht_row("3182751172", 1, "LI", "L1", -1000, -1, TDS_Section="194Q"),
+    ]
+    kept, dropped = drop_unused_withholding_rows(rows)
+    assert dropped == 1
+    assert [(row["Document_Number"], row["Withholding_Tax_Type"]) for row in kept] == [
+        ("3182751170", "LI"), ("3182751171", "LP"), ("3182751172", "CI"), ("3182751172", "LI"),
+    ]
 
 
 def test_rows_without_withholding_columns_are_untouched():

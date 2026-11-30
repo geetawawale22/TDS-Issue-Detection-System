@@ -252,6 +252,17 @@
   color: #B45309;
 }
 
+.sap-api-partial-warning {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--border-radius-sm);
+  background: var(--color-warning-bg);
+  color: var(--color-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 /* ── Actions ──────────────────────────────────────────── */
 .sap-api-actions-bar {
   display: flex;
@@ -412,6 +423,110 @@
 }
 
 .sap-api-rows td { white-space: nowrap; }
+
+/* Search within the preview page */
+.sap-api-row-search {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.sap-api-search-box {
+  position: relative;
+  flex: 1 1 360px;
+  max-width: 560px;
+  display: block;
+}
+
+.sap-api-search-box > svg {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-text-subtle);
+  pointer-events: none;
+}
+
+.sap-api-search-box .sap-api-control { padding-left: 32px; padding-right: 32px; }
+
+.sap-api-search-column { width: 200px; flex: 0 0 auto; }
+
+.sap-api-search-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.sap-api-row-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: 8px;
+}
+
+.sap-api-row-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sap-api-row-tab:hover { color: var(--color-text); }
+
+.sap-api-row-tab.is-active {
+  color: var(--color-primary);
+  border-bottom-color: var(--color-primary);
+}
+
+.sap-api-row-tab-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-primary-50);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.sap-api-search-count {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-left: auto;
+}
+
+.sap-api-rows tr.sap-api-dup-row td { background: var(--color-warning-bg); }
+
+.sap-api-dup-tag {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--color-warning-border);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--color-text);
+}
+
+.sap-api-no-match {
+  text-align: center;
+  color: var(--color-text-muted);
+  padding: 24px 0;
+}
 
 @media (max-width: 760px) {
   .sap-api-sources { grid-template-columns: 1fr; }

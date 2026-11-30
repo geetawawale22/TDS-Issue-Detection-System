@@ -89,13 +89,16 @@ class AnalysisJob:
     status: str = "queued"
     stage: str = "Waiting to start"
     pages_fetched: int = 0
-    rows_fetched: int = 0
+    rows_fetched: int = 0  # unique rows (a row the API repeats counts once)
+    duplicate_rows: int = 0  # rows the API sent again on a later page, dropped
     expected_rows: int | None = None
     batches_total: int = 0
     batches_done: int = 0
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
     error: str | None = None
+    # Shown with the result: e.g. SAP sent fewer unique rows than its total.
+    warning: str | None = None
     stop_requested: bool = False
     # Rule run the batches are saved under (set by the first saved batch).
     run_id: int | None = None
@@ -112,6 +115,7 @@ class AnalysisJob:
             "table": self.table,
             "pagesFetched": self.pages_fetched,
             "rowsFetched": self.rows_fetched,
+            "duplicateRows": self.duplicate_rows,
             "expectedRows": self.expected_rows,
             "batchesTotal": self.batches_total,
             "batchesDone": self.batches_done,
@@ -119,6 +123,7 @@ class AnalysisJob:
             "finishedAt": self.finished_at,
             "elapsedSeconds": round((self.finished_at or time.time()) - self.started_at),
             "error": self.error,
+            "warning": self.warning,
             "hasFullResult": self.result is not None,
             "summary": self.summary,
         }
@@ -319,30 +324,67 @@ def _user(db, job: AnalysisJob) -> User:
 # ---------------------------------------------------------------- fetching
 
 def _fetch_pages(job: AnalysisJob) -> Iterator[list[dict[str, Any]]]:
-    """Every page of the pull, like sap_data_api.fetch_all, retrying a failed page."""
+    """Every page of the pull, like sap_data_api.fetch_all, retrying a failed page.
+
+    A row the API sends a second time (paging without a fixed sort order can
+    put one row on two pages) is dropped, so it is not analysed twice. When
+    the unique rows fall short of the total the API reports, the rows that
+    did arrive are still analysed and ``job.warning`` says what is missing.
+    """
     page_no = 1
     previous_first = None
+    received = 0  # rows the API sent, repeats included
+    seen = sap_data_api.RowDeduplicator()
+    total = None
     while True:
         job.stage = f"Fetching page {page_no} from SAP"
         page = _query_with_retry(job, page_no)
+        page_total = sap_data_api._total(page.meta)
+        if page_total is not None:
+            total = job.expected_rows = page_total
         # An API that ignores PageNo would return page 1 forever.
         if page.rows and page_no > 1 and page.rows[0] == previous_first:
-            return
-        total = sap_data_api._total(page.meta)
-        if total is not None:
-            job.expected_rows = total
+            stop = f"page {page_no} started with the same row as page {page_no - 1}"
+            break
         if page.rows:
-            job.rows_fetched += len(page.rows)
+            received += len(page.rows)
+            rows = seen.new_rows(page.rows)
+            job.duplicate_rows = seen.repeated
+            job.rows_fetched += len(rows)
             job.pages_fetched = page_no
             if job.rows_fetched > MAX_ROWS:
                 raise _JobError(
                     f"More than {MAX_ROWS:,} rows match these filters. Narrow them (company code, date range) and try again."
                 )
-            yield page.rows
-        if len(page.rows) < MAX_PAGE_SIZE or not page.rows or (total is not None and job.rows_fetched >= total):
-            return
+            if rows:
+                yield rows
+        if not page.rows:
+            stop = f"page {page_no} was empty"
+            break
+        if len(page.rows) < MAX_PAGE_SIZE:
+            stop = f"page {page_no} had {len(page.rows):,} rows (a full page is {MAX_PAGE_SIZE:,})"
+            break
+        if total is not None and received >= total:
+            stop = f"the API's total of {total:,} rows was reached"
+            break
         previous_first = page.rows[0]
         page_no += 1
+
+    logger.info(
+        "SAP pull %s: stopped fetching because %s; %s rows received, %s repeated, %s unique, API total %s",
+        job.id, stop, received, seen.repeated, job.rows_fetched, total,
+    )
+    if total is not None and job.rows_fetched < total:
+        repeated = f" {seen.repeated:,} rows came twice and were analysed once." if seen.repeated else ""
+        job.warning = (
+            f"SAP returned only {job.rows_fetched:,} of {total:,} rows, so this analysis covers "
+            f"{job.rows_fetched:,} rows and the other {total - job.rows_fetched:,} were not analysed: fetching "
+            f"stopped because {stop}.{repeated} The SAP API is not giving every row exactly once across pages, "
+            "which happens when its paged query has no fixed sort order. Ask the SAP API team to sort the "
+            "paged query by a unique key (company code, fiscal year, document, line item, withholding tax "
+            "type and code). Until then, narrow the date range so the pull fits in fewer pages."
+        )
+        logger.warning("SAP pull %s: %s", job.id, job.warning)
 
 
 def _query_with_retry(job: AnalysisJob, page_no: int):
