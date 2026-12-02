@@ -30,6 +30,7 @@ import logging
 import math
 import os
 import pickle
+import re
 import shutil
 import tempfile
 import threading
@@ -45,7 +46,7 @@ from fastapi import HTTPException
 
 from db.database import SessionLocal
 from db.models import LDCCertificateMaster, RuleRun, TrackedIssue, User, VendorMaster
-from ingestion.sap_translator import _row_reader
+from ingestion.sap_translator import _field_lookup_keys, _row_reader
 from services import sap_data_api
 from services.sap_data_api import MAX_PAGE_SIZE, SapDataApiError
 
@@ -89,8 +90,9 @@ class AnalysisJob:
     status: str = "queued"
     stage: str = "Waiting to start"
     pages_fetched: int = 0
-    rows_fetched: int = 0  # unique rows (a row the API repeats counts once)
-    duplicate_rows: int = 0  # rows the API sent again on a later page, dropped
+    rows_fetched: int = 0  # rows kept for analysis
+    # Rows the API sent again on a later page, dropped (page-by-page fallback only).
+    duplicate_rows: int = 0
     expected_rows: int | None = None
     batches_total: int = 0
     batches_done: int = 0
@@ -323,13 +325,197 @@ def _user(db, job: AnalysisJob) -> User:
 
 # ---------------------------------------------------------------- fetching
 
-def _fetch_pages(job: AnalysisJob) -> Iterator[list[dict[str, Any]]]:
-    """Every page of the pull, like sap_data_api.fetch_all, retrying a failed page.
+# The SAP API pages with LIMIT/OFFSET over BigQuery and no ORDER BY, so each
+# page is a separate query in no fixed order: pages overlap and rows are
+# skipped. A pull larger than one page is therefore fetched in slices that
+# each fit in one page, so every slice is one complete query. Rows are put
+# into slices by a hash of their key columns (fields of the translator's
+# COLUMN_ALIASES); the document number is required, the rest narrow it.
+_SLICE_KEY_FIELDS = (
+    "company_code", "fiscal_year", "doc_number", "line_item_number",
+    "withholding_tax_type", "withholding_tax_code",
+)
+_SLICE_REQUIRED_FIELD = "doc_number"
+# Aim for slices half a page full, so few need splitting again.
+_SLICE_FILL = 0.5
+# A slice this fine that is still over a page means the key columns do not
+# tell rows apart; stop rather than query forever.
+_MAX_SLICE_MODULUS = 1 << 24
+_COLUMN_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-    A row the API sends a second time (paging without a fixed sort order can
-    put one row on two pages) is dropped, so it is not analysed twice. When
-    the unique rows fall short of the total the API reports, the rows that
-    did arrive are still analysed and ``job.warning`` says what is missing.
+
+class _SlicingRejected(Exception):
+    """The API refused the slice condition; fetch page by page instead."""
+
+
+def _fetch_pages(job: AnalysisJob) -> Iterator[list[dict[str, Any]]]:
+    """Every row of the pull, in lists, retrying a failed query.
+
+    A pull that fits in one page is that page. A larger one is fetched in
+    slices that each fit in one page (see _SLICE_KEY_FIELDS), so every row
+    SAP has for the filters arrives exactly once, rows identical in every
+    field included. Only when the view has no document number column, or
+    the API refuses the slice condition, is it fetched page by page.
+    """
+    job.stage = "Fetching page 1 from SAP"
+    first = _query_with_retry(job, 1)
+    total = sap_data_api._total(first.meta)
+    job.expected_rows = total
+    if _is_whole(first):
+        job.pages_fetched = 1
+        job.rows_fetched = len(first.rows)
+        if job.rows_fetched > MAX_ROWS:
+            raise _JobError(
+                f"More than {MAX_ROWS:,} rows match these filters. Narrow them (company code, date range) and try again."
+            )
+        if first.rows:
+            yield first.rows
+        return
+
+    key_columns = _slice_key_columns(first.rows[0])
+    if key_columns:
+        try:
+            yield from _fetch_slices(job, key_columns, total)
+            return
+        except _SlicingRejected as rejected:
+            logger.warning("SAP pull %s: slice condition refused (%s); fetching page by page", job.id, rejected)
+            reason = "the SAP API refused the condition used to fetch it in slices"
+    else:
+        reason = "the view has no document number column to fetch it in slices"
+    yield from _fetch_by_page_number(job, first, reason)
+
+
+def export_csv(table: str, other_conditions: str, workdir: str) -> tuple[str, int, str | None]:
+    """Every row matching the filters as a CSV file in ``workdir`` (Settings ->
+    SAP Data API "Download all"). Returns (path, rows, warning).
+
+    Fetched exactly like an analysis pull (_fetch_pages: in slices that each
+    fit in one page), so every row SAP has for the filters arrives once,
+    which plain paging over the API does not promise. Columns are every field
+    seen, in first-seen order. Raises SapDataApiError with a readable reason.
+    """
+    import csv
+    import json
+
+    job = AnalysisJob(
+        id=uuid4().hex, user_id=0, table=table, other_conditions=other_conditions,
+        company_code="", include_informational=False,
+    )
+    pages_path = os.path.join(workdir, "pages.pkl")
+    columns: dict[str, None] = {}
+    try:
+        with open(pages_path, "wb") as out:
+            for rows in _fetch_pages(job):
+                for row in rows:
+                    columns.update(dict.fromkeys(row))
+                pickle.dump(rows, out, protocol=pickle.HIGHEST_PROTOCOL)
+    except _JobError as exc:
+        raise SapDataApiError(str(exc), 422) from exc
+
+    def cell(value: Any) -> Any:
+        if value is None:
+            return ""
+        return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
+
+    csv_path = os.path.join(workdir, "rows.csv")
+    # utf-8-sig: Excel reads names with non-ASCII letters correctly.
+    with open(csv_path, "w", newline="", encoding="utf-8-sig") as out:
+        writer = csv.writer(out)
+        writer.writerow(columns)
+        for rows in _read_pages(pages_path):
+            writer.writerows([cell(row.get(name)) for name in columns] for row in rows)
+    os.remove(pages_path)
+    return csv_path, job.rows_fetched, job.warning
+
+
+def _is_whole(page) -> bool:
+    """True when this page holds every row its query matches."""
+    total = sap_data_api._total(page.meta)
+    return len(page.rows) < MAX_PAGE_SIZE and (total is None or len(page.rows) >= total)
+
+
+def _slice_key_columns(row: dict[str, Any]) -> list[str]:
+    """The view's column names for _SLICE_KEY_FIELDS; [] without a document number."""
+    keys = tuple(row)
+    columns: dict[str, str] = {}
+    for key_field in _SLICE_KEY_FIELDS:
+        found = next((name for name in _field_lookup_keys(keys, key_field) if _COLUMN_NAME.match(str(name))), None)
+        if found:
+            columns[key_field] = found
+    if _SLICE_REQUIRED_FIELD not in columns:
+        return []
+    return list(dict.fromkeys(columns.values()))
+
+
+def _slice_condition(base: str, key_columns: list[str], modulus: int, index: int) -> str:
+    """``base`` narrowed to the rows whose key hash falls in slice ``index`` of ``modulus``.
+
+    ABS is taken after MOD (FARM_FINGERPRINT can be the smallest INT64, whose
+    ABS overflows). Slice k of m splits exactly into slices k + j*m of m*f.
+    """
+    key = ", '|', ".join(f"COALESCE(CAST({column} AS STRING), '')" for column in key_columns)
+    condition = f"ABS(MOD(FARM_FINGERPRINT(CONCAT({key})), {modulus})) = {index}"
+    return f"({base}) AND {condition}" if base else condition
+
+
+def _slices_for(total: int | None) -> int:
+    return max(2, math.ceil((total or 0) / (MAX_PAGE_SIZE * _SLICE_FILL)))
+
+
+def _fetch_slices(job: AnalysisJob, key_columns: list[str], total: int | None) -> Iterator[list[dict[str, Any]]]:
+    modulus = _slices_for(total)
+    pending = [(modulus, index) for index in reversed(range(modulus))]
+    queries = 0
+    while pending:
+        _check_stop(job)
+        modulus, index = pending.pop()
+        if modulus > _MAX_SLICE_MODULUS:
+            raise _JobError(
+                "Some rows could not be fetched: too many rows share the same document key. "
+                "Narrow the filters (company code, date range) and try again."
+            )
+        job.stage = f"Fetching from SAP in slices ({job.rows_fetched:,} rows so far)"
+        conditions = _slice_condition(job.other_conditions, key_columns, modulus, index)
+        try:
+            page = _query_with_retry(job, 1, conditions)
+        except SapDataApiError as exc:
+            if queries == 0:
+                raise _SlicingRejected(exc.message) from exc
+            raise
+        queries += 1
+        job.pages_fetched = queries
+        if not _is_whole(page):
+            factor = _slices_for(sap_data_api._total(page.meta))
+            pending.extend((modulus * factor, index + j * modulus) for j in reversed(range(factor)))
+            continue
+        job.rows_fetched += len(page.rows)
+        if job.rows_fetched > MAX_ROWS:
+            raise _JobError(
+                f"More than {MAX_ROWS:,} rows match these filters. Narrow them (company code, date range) and try again."
+            )
+        if page.rows:
+            yield page.rows
+
+    logger.info(
+        "SAP pull %s: fetched in %s slice queries; %s rows, API total %s",
+        job.id, queries, job.rows_fetched, total,
+    )
+    if total is not None and job.rows_fetched < total:
+        job.warning = (
+            f"SAP reported {total:,} rows but {job.rows_fetched:,} arrived, so the other "
+            f"{total - job.rows_fetched:,} were not analysed. The data probably changed while it was "
+            "being pulled; run the analysis again."
+        )
+        logger.warning("SAP pull %s: %s", job.id, job.warning)
+
+
+def _fetch_by_page_number(job: AnalysisJob, first, reason: str) -> Iterator[list[dict[str, Any]]]:
+    """Page after page, dropping a row sent again on a later page.
+
+    Only used when the pull cannot be fetched in slices (``reason``). Paging
+    without a fixed sort order can put one row on two pages and leave another
+    out; when the unique rows fall short of the API's total, the rows that did
+    arrive are still analysed and ``job.warning`` says what is missing.
     """
     page_no = 1
     previous_first = None
@@ -338,7 +524,7 @@ def _fetch_pages(job: AnalysisJob) -> Iterator[list[dict[str, Any]]]:
     total = None
     while True:
         job.stage = f"Fetching page {page_no} from SAP"
-        page = _query_with_retry(job, page_no)
+        page = first if page_no == 1 else _query_with_retry(job, page_no)
         page_total = sap_data_api._total(page.meta)
         if page_total is not None:
             total = job.expected_rows = page_total
@@ -379,18 +565,18 @@ def _fetch_pages(job: AnalysisJob) -> Iterator[list[dict[str, Any]]]:
         job.warning = (
             f"SAP returned only {job.rows_fetched:,} of {total:,} rows, so this analysis covers "
             f"{job.rows_fetched:,} rows and the other {total - job.rows_fetched:,} were not analysed: fetching "
-            f"stopped because {stop}.{repeated} The SAP API is not giving every row exactly once across pages, "
-            "which happens when its paged query has no fixed sort order. Ask the SAP API team to sort the "
-            "paged query by a unique key (company code, fiscal year, document, line item, withholding tax "
-            "type and code). Until then, narrow the date range so the pull fits in fewer pages."
+            f"stopped because {stop}.{repeated} It was fetched page by page because {reason}, and the SAP "
+            "API's pages overlap (its paged query has no fixed sort order). Narrow the date range so the "
+            f"pull fits in one page ({MAX_PAGE_SIZE:,} rows)."
         )
         logger.warning("SAP pull %s: %s", job.id, job.warning)
 
 
-def _query_with_retry(job: AnalysisJob, page_no: int):
+def _query_with_retry(job: AnalysisJob, page_no: int, conditions: str | None = None):
+    conditions = job.other_conditions if conditions is None else conditions
     for attempt in range(1, PAGE_ATTEMPTS + 1):
         try:
-            return sap_data_api.query(job.table, page_no, MAX_PAGE_SIZE, job.other_conditions)
+            return sap_data_api.query(job.table, page_no, MAX_PAGE_SIZE, conditions)
         except SapDataApiError as exc:
             # A rejected token or a bad filter will not fix itself.
             if exc.status_code in (400, 401, 403, 404, 422) or attempt == PAGE_ATTEMPTS:

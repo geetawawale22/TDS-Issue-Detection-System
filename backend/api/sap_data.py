@@ -1,6 +1,6 @@
 """SAP data API — read rows straight from Mahindra's SAP query service (admin only).
 
-/query previews one page. /analyse runs the TDS analysis on every matching
+/query previews one page; /export downloads every matching row as CSV. /analyse runs the TDS analysis on every matching
 vendor line item, exactly like an Excel upload (the run is saved, so every
 page shows it), and /import-ldc saves exemption rows into LDC Master like the
 certificate upload. See services/sap_data_api.py.
@@ -8,12 +8,16 @@ certificate upload. See services/sap_data_api.py.
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 from typing import Any
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 
 from api.issues import analyse_frame
 from api.ldc import _normalise_columns, import_certificate_frame
@@ -82,6 +86,38 @@ def run_query(request: QueryRequest, _: User = Depends(require_admin)) -> dict[s
         "meta": page.meta,
         "elapsedMs": page.elapsed_ms,
     }
+
+
+class ExportRequest(BaseModel):
+    table: str = Field(..., min_length=1, max_length=60, pattern=TABLE_PATTERN)
+    other_conditions: str = Field("", max_length=CONDITIONS_MAX)
+
+
+@router.post("/export")
+def export_rows(request: ExportRequest, _: User = Depends(require_admin)) -> FileResponse:
+    """Every row matching the filters as one CSV (the preview's "Download all")."""
+    table = request.table.strip()
+    workdir = tempfile.mkdtemp(prefix="tds-sap-export-")
+    try:
+        path, rows, warning = sap_analysis_job.export_csv(table, request.other_conditions.strip(), workdir)
+    except SapDataApiError as exc:
+        shutil.rmtree(workdir, ignore_errors=True)
+        code = status.HTTP_422_UNPROCESSABLE_ENTITY if exc.status_code == 422 else status.HTTP_502_BAD_GATEWAY
+        raise HTTPException(status_code=code, detail=exc.message) from exc
+    except BaseException:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise
+    headers = {"X-Row-Count": str(rows), "Access-Control-Expose-Headers": "X-Row-Count, X-Export-Warning"}
+    if warning:
+        # Header values must be latin-1; the warning is plain text but drop anything else.
+        headers["X-Export-Warning"] = warning.encode("latin-1", "ignore").decode("latin-1")
+    return FileResponse(
+        path,
+        media_type="text/csv",
+        filename=f"{table}-all.csv",
+        headers=headers,
+        background=BackgroundTask(shutil.rmtree, workdir, ignore_errors=True),
+    )
 
 
 @router.post("/analyse")

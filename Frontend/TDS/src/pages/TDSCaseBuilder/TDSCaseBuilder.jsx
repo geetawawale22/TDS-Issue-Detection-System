@@ -903,21 +903,6 @@ export default function TDSCaseBuilder() {
           </div>
           <h1 className="page-title">TDS Analysis</h1>
           {hasUpload && <div className="case-source-line">Using latest Issues upload: <span className="font-mono">{uploadMeta.fileName}</span></div>}
-          {openSummary?.latestRun && (
-            <div className="case-run-line">
-              <span>
-                Latest run: {openSummary.latestRun.issuesFound.toLocaleString()} issues found ·{' '}
-                <strong>{openSummary.latestRun.newIssues.toLocaleString()}</strong> new ·{' '}
-                <strong>{openSummary.latestRun.resolvedIssues.toLocaleString()}</strong> resolved
-                {openSummary.latestRun.reopenedIssues ? ` · ${openSummary.latestRun.reopenedIssues.toLocaleString()} reopened` : ''}
-              </span>
-              <span className="case-run-line-total">
-                Open across all runs: <strong>{openSummary.open.toLocaleString()}</strong>
-                {openSummary.partlyCorrected ? ` (${openSummary.partlyCorrected.toLocaleString()} partly corrected)` : ''}
-                {' '}· tax impact {formatCurrency(openSummary.openTaxImpact)}
-              </span>
-            </div>
-          )}
         </div>
       </div>
 

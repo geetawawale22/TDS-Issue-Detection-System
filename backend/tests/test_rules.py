@@ -15,6 +15,7 @@ from rules.tds_rule_engine import (
     check_pan_validity,
     check_excess_tds_exceeds_invoice,
     check_advance_payment_lifecycle,
+    check_ldc_advance_chain,
     check_missing_deduction,
     run_all_checks,
 )
@@ -1021,6 +1022,73 @@ def test_advance_lifecycle_flags_chain_level_excess_tds():
     assert issues[0][1].category == "Excess TDS Deducted — Advance Adjusted Invoice"
 
 
+def _blank_base_advance_chain(invoice_tds):
+    # SAP sent the advance with no base amount (read as 0); its TDS is right.
+    advance = Transaction(
+        doc_number="2100002001", doc_type="KA", posting_date=date(2025, 4, 1),
+        company_code="1001", fiscal_year="2025", vendor_code="V001", vendor_pan="ABCFA1234K",
+        vendor_category=_derive_vendor_category("ABCFA1234K"), bill_amount=100000, basic_amount=0,
+        tds_deducted_section="194Q", tds_deducted_rate=0.1, tds_deducted_amount=100,
+        is_advance_payment=True, invoice_reference_document="5100001001", invoice_reference_fiscal_year="2025",
+    )
+    invoice = Transaction(
+        doc_number="5100001001", doc_type="KR", posting_date=date(2025, 4, 10),
+        company_code="1001", fiscal_year="2025", vendor_code="V001", vendor_pan="ABCFA1234K",
+        vendor_category=_derive_vendor_category("ABCFA1234K"), bill_amount=1385000, basic_amount=1385000,
+        tds_deducted_section="194Q", tds_deducted_rate=0.1, tds_deducted_amount=invoice_tds,
+    )
+    return advance, invoice
+
+
+def test_advance_lifecycle_blank_advance_base_is_not_excess():
+    advance, invoice = _blank_base_advance_chain(invoice_tds=1385)
+
+    assert check_advance_payment_lifecycle([advance, invoice]) == []
+
+
+def test_advance_lifecycle_blank_advance_base_still_checks_invoice():
+    advance, invoice = _blank_base_advance_chain(invoice_tds=2000)
+
+    issues = check_advance_payment_lifecycle([advance, invoice])
+
+    assert len(issues) == 1
+    assert issues[0][1].category == "Excess TDS Deducted — Advance Adjusted Invoice"
+    assert "advance base worked out from its TDS" in issues[0][1].message
+
+
+def _blank_base_ldc_chain(invoice_tds):
+    # LDC at 0.5%; SAP sent the advance with no base amount (read as 0); its TDS is right.
+    ldc = dict(
+        company_code="1001", fiscal_year="2025", vendor_code="V001", vendor_pan="ABCFA1234K",
+        vendor_category=_derive_vendor_category("ABCFA1234K"), tds_deducted_section="194C",
+        ldc_exemption_number="LDC-1", ldc_approved_rate=0.5,
+    )
+    advance = Transaction(
+        doc_number="2100002001", doc_type="KA", posting_date=date(2025, 4, 1),
+        bill_amount=100000, basic_amount=0, tds_deducted_amount=500, is_advance_payment=True, **ldc,
+    )
+    invoice = Transaction(
+        doc_number="5100001001", doc_type="KR", posting_date=date(2025, 4, 10),
+        bill_amount=400000, basic_amount=400000, tds_deducted_amount=invoice_tds, **ldc,
+    )
+    return advance, invoice
+
+
+def test_ldc_advance_chain_blank_advance_base_is_not_mismatch():
+    advance, invoice = _blank_base_ldc_chain(invoice_tds=2000)
+
+    assert check_ldc_advance_chain(invoice, [advance]).category == "TDS Deducted as per LDC"
+
+
+def test_ldc_advance_chain_blank_advance_base_still_checks_invoice():
+    advance, invoice = _blank_base_ldc_chain(invoice_tds=4000)
+
+    issue = check_ldc_advance_chain(invoice, [advance])
+
+    assert issue.category == "TDS Not Deducted as per LDC"
+    assert "Advance base worked out from its TDS" in issue.message
+
+
 def test_advance_lifecycle_allows_chain_level_tds_for_mantra_case():
     advance = Transaction(
         doc_number="2610455298",
@@ -1258,3 +1326,48 @@ def test_line_item_text_column_is_read_as_description():
         "TDS_Section": "194C", "TDS_Rate": "1",
     }])
     assert txn.description == "MSM intrest F25"
+
+
+def test_advance_with_no_tds_is_one_advance_issue_not_also_amount_zero():
+    # SAP records 194C at 2% on an advance, but no TDS amount was deducted.
+    advance = Transaction(
+        doc_number="2100003001", doc_type="KA", posting_date=date(2026, 6, 2),
+        company_code="1001", fiscal_year="2026", vendor_code="V001", vendor_pan="ABCFA1234K",
+        vendor_category=_derive_vendor_category("ABCFA1234K"), bill_amount=-100000, basic_amount=-100000,
+        tds_deducted_section="194C", tds_deducted_rate=2, tds_deducted_amount=0,
+        is_advance_payment=True,
+    )
+    issues = run_all_checks(advance)
+    assert [issue.category for issue in issues] == ["TDS Not Deducted — Advance Payment"]
+    assert issues[0].expected_rate == 2.0
+    assert "₹2,000.00 should have been deducted" in issues[0].message
+
+
+def test_linked_advance_with_no_tds_gets_one_advance_issue_with_both_texts():
+    from api.issues import _merged_into_earlier_issue, _transaction_issue
+
+    advance = Transaction(
+        doc_number="2100004001", doc_type="KA", assignment_number="5100004001", posting_date=date(2026, 6, 2),
+        company_code="1001", fiscal_year="2026", vendor_code="V001", vendor_pan="ABCFA1234K",
+        vendor_category=_derive_vendor_category("ABCFA1234K"), bill_amount=-100000, basic_amount=-100000,
+        tds_deducted_section="194C", tds_deducted_rate=2, tds_deducted_amount=0, is_advance_payment=True,
+    )
+    invoice = Transaction(
+        doc_number="5100004001", doc_type="KR", posting_date=date(2026, 6, 10),
+        company_code="1001", fiscal_year="2026", vendor_code="V001", vendor_pan="ABCFA1234K",
+        vendor_category=_derive_vendor_category("ABCFA1234K"), bill_amount=-150000, basic_amount=-150000,
+        tds_deducted_section="194C", tds_deducted_rate=2, tds_deducted_amount=1000,
+    )
+    raised = [(advance, issue) for issue in run_all_checks(advance)]
+    raised += [(txn, issue) for txn, issue in check_advance_payment_lifecycle([advance, invoice]) if txn is advance]
+    assert [issue.category for _, issue in raised] == ["TDS Not Deducted — Advance Payment"] * 2
+
+    issues, earlier = [], {}
+    for txn, rule_issue in raised:
+        if not _merged_into_earlier_issue(earlier, txn, rule_issue):
+            issue = _transaction_issue(len(issues) + 1, txn, rule_issue)
+            earlier[(id(txn), rule_issue.category)] = issue
+            issues.append(issue)
+    assert len(issues) == 1
+    assert "should have been deducted" in issues[0]["description"]
+    assert "linked to invoice 5100004001" in issues[0]["description"]

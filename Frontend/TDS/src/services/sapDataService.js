@@ -20,6 +20,24 @@ export async function querySapTable({ table, pageNo = 1, pageSize = 100, otherCo
 // Fetching every page and analysing can take a while on a large month.
 const LONG_TIMEOUT = 15 * 60 * 1000
 
+/**
+ * Every row matching the filters as one CSV (Blob), fetched on the server the
+ * same way as an analysis pull, so no row is missed or repeated by paging.
+ * rowCount / warning come from response headers when the browser can read them.
+ */
+export async function exportSapTableCsv({ table, otherConditions = '' }) {
+  const response = await api.post('/sap-data/export', {
+    table,
+    other_conditions: otherConditions,
+  }, { timeout: LONG_TIMEOUT, responseType: 'blob' })
+  const count = Number(response.headers?.['x-row-count'])
+  return {
+    blob: response.data,
+    rowCount: Number.isFinite(count) ? count : null,
+    warning: response.headers?.['x-export-warning'] || null,
+  }
+}
+
 /** Run the TDS analysis on every SAP row matching the filters (same result as an Excel upload). */
 // includeInformational: also save "correct" rule results (e.g. TDS Deducted as
 // per LDC) as issues. Off, as for a file upload: they are not problems.

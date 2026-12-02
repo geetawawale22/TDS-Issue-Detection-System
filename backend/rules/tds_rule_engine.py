@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 # until Mahindra sends real TDS Applicable data per transaction.
 # ============================================================
 
-NON_RESIDENT_SECTIONS = {"195", "196A", "196B", "196C", "196D"}
+NON_RESIDENT_SECTIONS = {"194E", "194LC", "195", "196A", "196B", "196C", "196D"}
 CONFIG_PATH = Path(__file__).parent.parent / "config" / "tds_sections.yaml"
 PAN_FORMAT_REGEX = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
 
@@ -132,6 +132,9 @@ CLAUSE_TO_SECTION = {
     "5(iii)": "194A",        # Interest other than securities — other payer
     "6(i)": "194C",          # Contractor payments
     "6(ii)": "194M",         # Certain payments by Individual/HUF
+    # SAP texts may stop at 6(iii) or write "6(iii)a/b" without brackets
+    # (94JA/94JB/194J); every 6(iii) sub-clause is 194J.
+    "6(iii)": "194J",        # Fees for professional / technical services
     "6(iii)(a)": "194J",     # Technical services
     "6(iii)(b)": "194J",     # Professional services
     "6(iii)(c)": "194J",     # Director remuneration/fees/commission
@@ -146,10 +149,59 @@ CLAUSE_TO_SECTION = {
     "8(vi)": "194S",         # Virtual digital asset transfer
 }
 
+# Section 393(2) (non-residents) and 393(3) table items, as labelled in
+# Mahindra's SAP withholding tax code master, e.g. "...-N/S.393(2) 17" (195),
+# "...-N/S 393(2)(2,3,4)" (194LC), "...-New Sec.393(3)(i)" (194B).
+CLAUSE_TO_SECTION_393_2 = {
+    "1": "194E",             # Non-resident sportsmen / sports association
+    "2": "194LC",            # Interest to a non-resident (items 2, 3, 4)
+    "3": "194LC",
+    "4": "194LC",
+    "17": "195",             # Any other sum paid to a non-resident
+}
+CLAUSE_TO_SECTION_393_3 = {
+    "i": "194B",             # Winnings from lottery / crossword puzzle
+    "4": "194G",             # Commission on sale of lottery tickets
+}
+
 _CLAUSE_REGEX = re.compile(
     r"393\s*\(\s*1\s*\)\s*(\d+(?:\s*\(\s*[a-z]+\s*\)?){0,2})",
     re.IGNORECASE,
 )
+# "393(2) 17", "393(2)(2,3,4)", "393(3)(i)", "393(3)4" -> (sub-section, first item)
+_OTHER_SUBSECTION_REGEX = re.compile(
+    r"393\s*\(\s*([23])\s*\)\s*\(?\s*(\d+|[ivx]+)\b",
+    re.IGNORECASE,
+)
+_RENT_PLANT_CLAUSE_REGEX = re.compile(r"\b(plt|plant|mach|eqpt|equip)", re.IGNORECASE)
+# Purchase of immovable property is 194IA whatever clause the SAP text cites
+# (the "4IA" code's text says 393(1)2(i), which is the rent clause).
+_IMMOVABLE_PURCHASE_REGEX = re.compile(r"\bpurc\w*\b.*\bimmov", re.IGNORECASE)
+# Levies that are not income-tax TDS but whose text reads like a TDS nature
+# ("Works contract Tax" is not a 194C contractor payment).
+_NON_TDS_LEVY_REGEX = re.compile(r"\bworks\s+contract\s+tax\b", re.IGNORECASE)
+
+
+def _section_from_new_law_reference(raw_text: str) -> tuple[bool, Optional[str]]:
+    """(found, section) for a Section 393 table reference in the SAP text.
+
+    found is True when the text cites a Section 393 clause; section is None
+    when that clause maps to no known section.
+    """
+    clause_match = _CLAUSE_REGEX.search(raw_text)
+    if clause_match:
+        if _IMMOVABLE_PURCHASE_REGEX.search(raw_text):
+            return True, "194IA"
+        clause = _normalise_clause(clause_match.group(1))
+        section = CLAUSE_TO_SECTION.get(clause)
+        if clause == "2(i)" and _RENT_PLANT_CLAUSE_REGEX.search(raw_text):
+            section = "194I"
+        return True, section
+    other_match = _OTHER_SUBSECTION_REGEX.search(raw_text)
+    if other_match:
+        table = CLAUSE_TO_SECTION_393_2 if other_match.group(1) == "2" else CLAUSE_TO_SECTION_393_3
+        return True, table.get(other_match.group(2).lower())
+    return False, None
 _RATE_REGEX = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 _LEGACY_SECTION_REGEX = re.compile(r"\b(19\d[A-Z]{0,3})\b", re.IGNORECASE)
 
@@ -188,15 +240,9 @@ def decode_tds_section_string(raw_text: str) -> tuple:
     if not raw_text:
         return None, None
 
-    clause_match = _CLAUSE_REGEX.search(raw_text)
     rate_match = _RATE_REGEX.search(raw_text)
 
-    old_section = None
-    if clause_match:
-        clause = _normalise_clause(clause_match.group(1))
-        old_section = CLAUSE_TO_SECTION.get(clause)
-        if clause == "2(i)" and re.search(r"\b(plt|plant|mach|eqpt|equip)", raw_text, re.IGNORECASE):
-            old_section = "194I"
+    _, old_section = _section_from_new_law_reference(raw_text)
 
     # Some SAP descriptions carry an accounting nature plus an edited legacy
     # section token. The nature wins for expected-section derivation: e.g.
@@ -239,12 +285,8 @@ def applied_section_in_text(raw_text: str) -> tuple[Optional[str], bool]:
     """
     if not raw_text:
         return None, False
-    clause_match = _CLAUSE_REGEX.search(raw_text)
-    if clause_match:
-        clause = _normalise_clause(clause_match.group(1))
-        section = CLAUSE_TO_SECTION.get(clause)
-        if clause == "2(i)" and re.search(r"\b(plt|plant|mach|eqpt|equip)", raw_text, re.IGNORECASE):
-            section = "194I"
+    found, section = _section_from_new_law_reference(raw_text)
+    if found:
         return section, section is None
     legacy_match = _LEGACY_SECTION_REGEX.search(raw_text)
     if legacy_match:
@@ -259,7 +301,7 @@ def applied_section_in_text(raw_text: str) -> tuple[Optional[str], bool]:
 @lru_cache(maxsize=8192)
 def infer_payment_type_from_tds_text(raw_text: str) -> Optional[str]:
     """Infer payment type from descriptive TDSSection text when no separate field exists."""
-    if not raw_text:
+    if not raw_text or _NON_TDS_LEVY_REGEX.search(raw_text):
         return None
 
     for payment_type, patterns in PAYMENT_TYPE_TEXT_PATTERNS:
@@ -988,19 +1030,36 @@ def check_timing(txn: Transaction) -> Optional[TDSIssue]:
         return None  # can't determine applicability — skip
 
     deducted = txn.tds_deducted_amount or 0.0
+    # What the "Amount Zero" check would have said; run_all_checks stops after
+    # this check, so the amounts are given here instead.
+    amount_text = ""
+    if txn.basic_amount:
+        expected_amount = abs(txn.basic_amount) * applicable_rate / 100
+        amount_text = (
+            f" At {applicable_rate}% on a base of ₹{abs(txn.basic_amount):,.2f}, "
+            f"₹{expected_amount:,.2f} should have been deducted, but ₹0.00 was."
+        )
 
     if txn.is_advance_payment and deducted == 0 and not _is_advance_clearing_adjustment(txn):
         return TDSIssue(
             category="TDS Not Deducted — Advance Payment",
-            message="TDS not deducted on advance payment. TDS is due at the time of payment (whichever is earlier: credit or payment).",
+            message=(
+                "TDS not deducted on advance payment. TDS is due at the time of payment "
+                f"(whichever is earlier: credit or payment).{amount_text}"
+            ),
             severity="high",
+            expected_rate=applicable_rate,
         )
 
     if txn.is_provision_entry and deducted == 0:
         return TDSIssue(
             category="TDS Not Deducted — Provision Entry",
-            message="TDS not deducted on year-end provision entry. TDS is due at the time of credit to the payee's account.",
+            message=(
+                "TDS not deducted on year-end provision entry. TDS is due at the time of credit "
+                f"to the payee's account.{amount_text}"
+            ),
             severity="high",
+            expected_rate=applicable_rate,
         )
 
     return None
@@ -1321,9 +1380,16 @@ def run_all_checks(txn: Transaction) -> list[TDSIssue]:
         issues.append(non_filer_issue)
         return issues
 
-    # 8. Normal transaction checks.
+    # 8. Timing: an advance / provision with nothing deducted is reported once,
+    # as such. The amount checks below would report the same missed deduction
+    # again ("TDS Not Deducted — Amount Zero").
+    timing_issue = check_timing(txn)
+    if timing_issue is not None:
+        issues.append(timing_issue)
+        return issues
+
+    # 9. Normal transaction checks.
     normal_checks = [
-        check_timing,
         check_short_excess_tds,
         check_amount_consistency,
         check_excess_tds_exceeds_invoice,
@@ -1344,6 +1410,22 @@ def _money(value: float | None) -> float:
 
 def _txn_base(txn: Transaction) -> float:
     return abs(float(txn.basic_amount if txn.basic_amount is not None else txn.bill_amount or 0.0))
+
+
+def _advance_chain_base(advance: Transaction, rate: float) -> tuple[float, bool]:
+    """(base, worked_out) for one advance in an advance/invoice chain.
+
+    SAP can send an advance row with its withholding base blank, which is read
+    as 0. Taken as 0, the advance's TDS (rightly deducted) would be counted as
+    excess. So when the base is blank but the advance carries TDS, the base is
+    worked back from that TDS at the rate (worked_out=True): the advance's own
+    TDS is taken as given, and the chain check still checks the invoice.
+    """
+    base = _txn_base(advance)
+    tds = abs(float(advance.tds_deducted_amount or 0.0))
+    if base == 0 and tds > 0 and rate:
+        return tds * 100 / rate, True
+    return base, False
 
 
 def _advance_invoice_direct_match(advance: Transaction, invoice: Transaction) -> bool:
@@ -1457,9 +1539,15 @@ def check_ldc_advance_chain(invoice: Transaction, advances: list[Transaction]) -
     tolerance is ₹1 per row in the chain.
     """
     expected_total = 0.0
+    base_worked_out = False
     for txn in [*advances, invoice]:
         rate = _ldc_rate(txn)[0] if ldc_decides_transaction(txn) else (_get_applicable_rate(txn) or 0.0)
-        expected_total += _txn_base(txn) * rate / 100
+        if txn is invoice:
+            base = _txn_base(txn)
+        else:
+            base, worked_out = _advance_chain_base(txn, rate)
+            base_worked_out = base_worked_out or worked_out
+        expected_total += base * rate / 100
     actual_advance = sum(abs(advance.tds_deducted_amount or 0.0) for advance in advances)
     actual_invoice = abs(invoice.tds_deducted_amount or 0.0)
     actual_total = actual_advance + actual_invoice
@@ -1475,6 +1563,8 @@ def check_ldc_advance_chain(invoice: Transaction, advances: list[Transaction]) -
                 f"advance + invoice is ~₹{expected_total:,.2f}, but ₹{actual_total:,.2f} was deducted "
                 f"(advance ₹{actual_advance:,.2f} + invoice ₹{actual_invoice:,.2f}), "
                 "hence the LDC amount is mismatched."
+                + (" Advance base worked out from its TDS, as SAP sent no base amount on the advance."
+                   if base_worked_out else "")
             ),
             severity="high",
             expected_rate=cert_rate,
@@ -1512,7 +1602,12 @@ def check_advance_payment_lifecycle(transactions: list[Transaction]) -> list[tup
             continue
 
         invoice_base = _txn_base(invoice)
-        advance_base = sum(_txn_base(advance) for advance in linked_advances)
+        advance_bases = [_advance_chain_base(advance, section_rate) for advance in linked_advances]
+        advance_base = sum(base for base, _ in advance_bases)
+        base_note = (
+            " (advance base worked out from its TDS, as SAP sent no base amount on the advance)"
+            if any(worked_out for _, worked_out in advance_bases) else ""
+        )
         total_chain_base = advance_base + invoice_base
         expected_advance_tds = _money(advance_base * section_rate / 100)
         expected_invoice_tds = _money(invoice_base * section_rate / 100)
@@ -1546,7 +1641,7 @@ def check_advance_payment_lifecycle(transactions: list[Transaction]) -> list[tup
                         f"on total base ₹{total_chain_base:,.2f} "
                         f"(advance base ₹{advance_base:,.2f} + invoice base ₹{invoice_base:,.2f}), "
                         f"but ₹{actual_total_tds:,.2f} was deducted "
-                        f"(advance ₹{actual_advance_tds:,.2f} + invoice ₹{actual_invoice_tds:,.2f})."
+                        f"(advance ₹{actual_advance_tds:,.2f} + invoice ₹{actual_invoice_tds:,.2f}).{base_note}"
                     ),
                     severity="medium",
                     expected_rate=section_rate,
@@ -1562,7 +1657,7 @@ def check_advance_payment_lifecycle(transactions: list[Transaction]) -> list[tup
                         f"on total base ₹{total_chain_base:,.2f} "
                         f"(advance base ₹{advance_base:,.2f} + invoice base ₹{invoice_base:,.2f}), "
                         f"but only ₹{actual_total_tds:,.2f} was deducted "
-                        f"(advance ₹{actual_advance_tds:,.2f} + invoice ₹{actual_invoice_tds:,.2f})."
+                        f"(advance ₹{actual_advance_tds:,.2f} + invoice ₹{actual_invoice_tds:,.2f}).{base_note}"
                     ),
                     severity="high",
                     expected_rate=section_rate,

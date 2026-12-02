@@ -517,6 +517,9 @@ def _ldc_limit_status(utilization_percent: float) -> tuple[str, str]:
 
 # Rows that settle or move an amount already counted on its invoice.
 _LDC_NON_CONSUMING_EVENTS = {"PAYMENT", "CLEARING", "TRANSFER_POSTING", "TDS_PAYMENT"}
+# Notes that reduce what was credited to the vendor: they give limit back even
+# without pointing to an invoice in this pull.
+_LDC_REDUCING_EVENTS = {"CREDIT_MEMO", "DEBIT_NOTE"}
 
 
 def _ldc_consumption(txn) -> float | None:
@@ -525,7 +528,8 @@ def _ldc_consumption(txn) -> float | None:
     debit/credit (an invoice's base is negative on the credit side), so the
     amount's own sign says nothing about direction. Use the size of the base
     and the debit/credit flag instead: credit-side rows (invoices) use the
-    limit, debit-side rows (credit memos, invoice reversals) give it back.
+    limit (positive), debit-side rows are candidates to give it back
+    (negative; _build_ldc_utilization decides whether they really do).
     Advances are debit-side but still use the limit. Payments and clearings
     are skipped (None) because their invoice already counted the amount.
     """
@@ -535,6 +539,8 @@ def _ldc_consumption(txn) -> float | None:
     amount = abs(float(txn.basic_amount))
     if event_type == "ADVANCE_PAYMENT":
         return amount
+    if event_type in _LDC_REDUCING_EVENTS:
+        return -amount
     side = (txn.debit_credit or "").strip().upper()
     if side == "S":
         return -amount
@@ -543,9 +549,46 @@ def _ldc_consumption(txn) -> float | None:
     return -amount if event_type == "CREDIT_MEMO" else amount
 
 
+def _ldc_doc_keys(txn, document) -> tuple[tuple[str, str], ...]:
+    """(company, document number without leading zeros) for matching an
+    invoice to a row that references it; () when there is no document."""
+    number = str(document or "").strip().lstrip("0")
+    return ((str(txn.company_code or "").strip(), number),) if number else ()
+
+
+def _add_ldc_usage(row: dict[str, Any], txn, amount: float) -> None:
+    """Put ``amount`` (negative gives limit back) on the certificate, its vendor and its month."""
+    row["used"] += amount
+    row["transactions"] += 1
+    # One certificate covers every vendor code on the PAN; keep each
+    # vendor's share so the UI can show them under the certificate.
+    vendor_row = row["_vendors"].setdefault(txn.vendor_code or "—", {
+        "vendorId": txn.vendor_code or "—",
+        "vendor": txn.vendor_name or txn.vendor_code or "Unknown vendor",
+        "used": 0.0,
+        "transactions": 0,
+    })
+    vendor_row["used"] += amount
+    vendor_row["transactions"] += 1
+    if txn.posting_date:
+        month_key = txn.posting_date.strftime("%Y-%m")
+        month_row = row["_monthlyUsage"].setdefault(month_key, {
+            "monthKey": month_key,
+            "month": txn.posting_date.strftime("%b %y"),
+            "used": 0.0,
+            "transactions": 0,
+        })
+        month_row["used"] += amount
+        month_row["transactions"] += 1
+
+
 def _build_ldc_utilization(transactions) -> list[dict[str, Any]]:
     by_certificate: dict[str, dict[str, Any]] = {}
     counted_lines: set[tuple[Any, ...]] = set()
+    # (certificate, (company, invoice doc)) -> limit that invoice used, still reversible.
+    counted_invoices: dict[tuple[str, tuple[str, str]], float] = {}
+    # Debit-side rows, applied once every invoice is counted (a reversal can come first).
+    reductions: list[tuple[dict[str, Any], Any, float]] = []
 
     for txn in transactions:
         if not txn.ldc_exemption_number:
@@ -589,29 +632,36 @@ def _build_ldc_utilization(transactions) -> list[dict[str, Any]]:
         amount = _ldc_consumption(txn)
         if amount is None:
             continue
-        row["used"] += amount
-        row["transactions"] += 1
-        # One certificate covers every vendor code on the PAN; keep each
-        # vendor's share so the UI can show them under the certificate.
-        vendor_row = row["_vendors"].setdefault(txn.vendor_code or "—", {
-            "vendorId": txn.vendor_code or "—",
-            "vendor": txn.vendor_name or txn.vendor_code or "Unknown vendor",
-            "used": 0.0,
-            "transactions": 0,
-        })
-        vendor_row["used"] += amount
-        vendor_row["transactions"] += 1
-        if txn.posting_date:
-            month_key = txn.posting_date.strftime("%Y-%m")
-            month_label = txn.posting_date.strftime("%b %y")
-            month_row = row["_monthlyUsage"].setdefault(month_key, {
-                "monthKey": month_key,
-                "month": month_label,
-                "used": 0.0,
-                "transactions": 0,
-            })
-            month_row["used"] += amount
-            month_row["transactions"] += 1
+        if amount >= 0:
+            _add_ldc_usage(row, txn, amount)
+            # Remember what each invoice put on the certificate, so a later
+            # reversal of it can take back at most that much.
+            for doc_key in _ldc_doc_keys(txn, txn.doc_number):
+                counted_invoices[(key, doc_key)] = counted_invoices.get((key, doc_key), 0.0) + amount
+        else:
+            reductions.append((row, txn, -amount))
+
+    # A debit-side row gives limit back only when it really reduces what was
+    # credited to the vendor: it reverses an invoice counted on this
+    # certificate (up to that invoice's amount), or it is a credit / debit
+    # note. Any other debit row (a payment or journal whose doc type is not
+    # in the doc-type master, ...) leaves the limit alone; before, it was
+    # subtracted and cancelled its own invoice, so the limit never filled.
+    for row, txn, amount in reductions:
+        reference = next((
+            ref for ref in (
+                *_ldc_doc_keys(txn, txn.invoice_reference_document),
+                *_ldc_doc_keys(txn, txn.reversal_document),
+            )
+            if counted_invoices.get((row["certificateNumber"], ref), 0.0) > 0
+        ), None)
+        if reference is not None:
+            counted_key = (row["certificateNumber"], reference)
+            taken = min(amount, counted_invoices[counted_key])
+            counted_invoices[counted_key] -= taken
+            _add_ldc_usage(row, txn, -taken)
+        elif classify_event(txn) in _LDC_REDUCING_EVENTS:
+            _add_ldc_usage(row, txn, -amount)
 
     rows = []
     for row in by_certificate.values():
@@ -624,6 +674,82 @@ def _build_ldc_utilization(transactions) -> list[dict[str, Any]]:
         rows.append(row)
 
     return rows
+
+
+def _saved_ldc_lines(transactions, db: Session) -> list[Any]:
+    """LDC-covered lines saved by earlier runs (Document Ledger) for the PANs /
+    vendor codes in this run, shaped like transactions for _build_ldc_utilization.
+
+    A certificate's limit runs over its whole validity, but one run holds only
+    the dates pulled this time; adding the saved lines makes Total Utilized
+    cover every run. Lines this run sends again are left out (this run's copy
+    counts, as it replaces the saved one). A large pull's batches share no PAN
+    or vendor, so each certificate's saved lines are added in one batch only.
+    """
+    from types import SimpleNamespace
+
+    from db.models import LedgerLine
+
+    pans = sorted({(txn.vendor_pan or "").strip().upper() for txn in transactions} - {"", "—"})
+    vendor_codes = sorted({(txn.vendor_code or "").strip() for txn in transactions} - {"", "—"})
+    if not pans and not vendor_codes:
+        return []
+    in_this_run = {
+        ((txn.company_code or "").strip(), fiscal_year_for(txn), (txn.doc_number or "").strip(), str(txn.line_item_number or "").strip())
+        for txn in transactions
+    }
+
+    columns = (
+        LedgerLine.company_code, LedgerLine.fiscal_year, LedgerLine.doc_no, LedgerLine.line_item,
+        LedgerLine.withholding_tax_type, LedgerLine.withholding_tax_code, LedgerLine.doc_type, LedgerLine.event_type,
+        LedgerLine.posting_date, LedgerLine.amount, LedgerLine.base_amount, LedgerLine.tds_amount,
+        LedgerLine.ldc_certificate, LedgerLine.vendor_code, LedgerLine.vendor_name, LedgerLine.vendor_pan,
+        LedgerLine.section, LedgerLine.reference_document, LedgerLine.event,
+    )
+    saved: dict[int, Any] = {}
+    for values, column in ((pans, LedgerLine.vendor_pan), (vendor_codes, LedgerLine.vendor_code)):
+        for start in range(0, len(values), 500):
+            rows = db.query(LedgerLine.id, *columns).filter(
+                LedgerLine.ldc_certificate.isnot(None),
+                column.in_(values[start:start + 500]),
+            )
+            for row in rows:
+                saved[row.id] = row
+    if not saved:
+        return []
+
+    validity = {
+        cert.certificate_number: (cert.valid_from, cert.valid_to)
+        for cert in db.query(
+            LDCCertificateMaster.certificate_number, LDCCertificateMaster.valid_from, LDCCertificateMaster.valid_to,
+        ).filter(LDCCertificateMaster.certificate_number.in_({row.ldc_certificate for row in saved.values()}))
+    }
+    lines = []
+    for row in saved.values():
+        if row.posting_date is None or (row.company_code, row.fiscal_year, row.doc_no, row.line_item) in in_this_run:
+            continue
+        try:
+            event = json.loads(row.event or "{}")
+        except ValueError:
+            event = {}
+        valid_from, valid_to = validity.get(row.ldc_certificate, (None, None))
+        debit_credit = str(event.get("debitCredit") or "").strip()
+        lines.append(SimpleNamespace(
+            company_code=row.company_code, fiscal_year=row.fiscal_year, doc_number=row.doc_no,
+            line_item_number=row.line_item or None, withholding_tax_type=row.withholding_tax_type or None,
+            withholding_tax_code=row.withholding_tax_code or None, doc_type=row.doc_type,
+            is_advance_payment=row.event_type == "ADVANCE_PAYMENT", posting_date=row.posting_date,
+            bill_amount=float(row.amount or 0.0),
+            basic_amount=float(row.base_amount) if row.base_amount is not None else None,
+            tds_deducted_amount=float(row.tds_amount or 0.0),
+            debit_credit=None if debit_credit in ("", "—") else debit_credit,
+            ldc_exemption_number=row.ldc_certificate, ldc_exempt_from=valid_from, ldc_exempt_to=valid_to,
+            ldc_approved_rate=None, vendor_code=row.vendor_code, vendor_name=row.vendor_name, vendor_pan=row.vendor_pan,
+            tds_deducted_section=row.section, tds_legacy_section=None, tds_applicable_section=None,
+            invoice_reference_document=row.reference_document,
+            reversal_document=event.get("reversalDocument"),
+        ))
+    return lines
 
 
 def _attach_ldc_limits(ldc_utilization: list[dict[str, Any]], db: Session) -> None:
@@ -932,6 +1058,9 @@ def ledger_event(txn, event_type: str, tds_note: str | None) -> dict[str, Any]:
             or (txn.doc_type or "").strip().upper() in {"AB", "TP", "TM"}
         ),
         "referenceDoc": txn.invoice_reference_document or txn.advance_document_reference or "—",
+        # Saved with the line so a later run can tell an invoice reversal
+        # from other debit rows when it adds up LDC usage across runs.
+        "reversalDocument": txn.reversal_document,
     }
 
 
@@ -1380,6 +1509,25 @@ def _transaction_issue(issue_id: int, txn, rule_issue) -> dict[str, Any]:
         "description": rule_issue.message,
         "recommendedAction": recommended_action,
     }
+
+
+# Raised both by the row check (check_timing) and by the advance-invoice check
+# (check_advance_payment_lifecycle) on the same advance line. Both would get
+# the same issueKey, so the line gets one issue carrying both texts.
+_ONE_ISSUE_PER_LINE_CATEGORIES = {"TDS Not Deducted — Advance Payment"}
+
+
+def _merged_into_earlier_issue(earlier: dict[tuple[int, str], dict[str, Any]], txn, rule_issue) -> bool:
+    """True when ``rule_issue`` repeats an issue already raised on this line;
+    its text is then added to that issue instead of raising a second one."""
+    if rule_issue.category not in _ONE_ISSUE_PER_LINE_CATEGORIES:
+        return False
+    issue = earlier.get((id(txn), rule_issue.category))
+    if issue is None:
+        return False
+    if rule_issue.message and rule_issue.message not in (issue.get("description") or ""):
+        issue["description"] = f"{issue.get('description') or ''} {rule_issue.message}".strip()
+    return True
 
 
 def _threshold_section_for_transaction(txn) -> str:
@@ -1963,7 +2111,8 @@ def run_analysis(
     _apply_ldc_master_to_transactions(transactions, db)
     _apply_pan_verification_to_transactions(transactions, db)
     tds_cases, case_stats = build_tds_cases(transactions)
-    ldc_utilization = _build_ldc_utilization(transactions)
+    # Usage from earlier runs too: a certificate's limit covers its whole validity.
+    ldc_utilization = _build_ldc_utilization([*transactions, *_saved_ldc_lines(transactions, db)])
     _attach_ldc_limits(ldc_utilization, db)
 
     issues: list[dict[str, Any]] = []
@@ -1975,10 +2124,14 @@ def run_analysis(
     # Applicable", ...) that is not reported as an issue.
     first_issue_by_transaction_id: dict[int, dict[str, Any]] = {}
     info_issue_by_transaction_id: dict[int, TDSIssue] = {}
+    issue_by_line_category: dict[tuple[int, str], dict[str, Any]] = {}
 
     def record(txn, rule_issue, *, always: bool = False) -> None:
         if always or include_informational or rule_issue.severity != "low":
+            if _merged_into_earlier_issue(issue_by_line_category, txn, rule_issue):
+                return
             issue = _transaction_issue(len(issues) + 1, txn, rule_issue)
+            issue_by_line_category[(id(txn), rule_issue.category)] = issue
             issues.append(issue)
             issue_txns.append(txn)
             issue_transaction_ids.add(id(txn))
@@ -2369,11 +2522,13 @@ async def upload_case_source_files(
     _apply_ldc_master_to_transactions(transactions, db)
     _apply_pan_verification_to_transactions(transactions, db)
     tds_cases, case_stats = build_tds_cases(transactions)
-    ldc_utilization = _build_ldc_utilization(transactions)
+    # Usage from earlier runs too: a certificate's limit covers its whole validity.
+    ldc_utilization = _build_ldc_utilization([*transactions, *_saved_ldc_lines(transactions, db)])
     _attach_ldc_limits(ldc_utilization, db)
 
     issues: list[dict[str, Any]] = []
     issue_transaction_ids: set[int] = set()
+    issue_by_line_category: dict[tuple[int, str], dict[str, Any]] = {}
     issue_eligible_transactions = [
         txn for txn in transactions
         if not _is_skipped_non_tds_document_without_tds_amounts(txn)
@@ -2384,7 +2539,9 @@ async def upload_case_source_files(
     for txn in issue_eligible_transactions:
         for rule_issue in _row_checks(txn, ldc_chains, ldc_chain_members):
             if rule_issue.severity != "low":
-                issues.append(_transaction_issue(len(issues) + 1, txn, rule_issue))
+                issue = _transaction_issue(len(issues) + 1, txn, rule_issue)
+                issue_by_line_category[(id(txn), rule_issue.category)] = issue
+                issues.append(issue)
                 issue_transaction_ids.add(id(txn))
 
     for txn, rule_issue in _skip_ldc_decided(check_threshold_breach(issue_eligible_transactions), ldc_chain_members):
@@ -2398,7 +2555,7 @@ async def upload_case_source_files(
             issue_transaction_ids.add(id(txn))
 
     for txn, rule_issue in _skip_ldc_decided(check_advance_payment_lifecycle(issue_eligible_transactions), ldc_chain_members):
-        if rule_issue.severity != "low":
+        if rule_issue.severity != "low" and not _merged_into_earlier_issue(issue_by_line_category, txn, rule_issue):
             issues.append(_transaction_issue(len(issues) + 1, txn, rule_issue))
             issue_transaction_ids.add(id(txn))
 

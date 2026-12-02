@@ -29,6 +29,8 @@
   color: var(--color-primary);
   background: var(--color-surface);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  /* The tab already shown does nothing on click: no hand cursor. */
+  cursor: default;
 }
 
 /* LDC tracker: PAN row expands to the vendors billed under the certificate. */

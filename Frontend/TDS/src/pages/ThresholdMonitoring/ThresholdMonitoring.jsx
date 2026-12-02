@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSelector } from 'react-redux'
-import { AlertOctagon, Gauge, ShieldCheck, Download, BadgePercent, ChevronDown, ChevronRight } from 'lucide-react'
+import { AlertOctagon, Gauge, ShieldCheck, Download, BadgePercent, ChevronDown, ChevronRight, Maximize2, X } from 'lucide-react'
 import DataTable from '@/components/Common/DataTable'
 // Vendor Threshold Tracker disabled: thresholdStatusToTone was only used by its table.
 // import StatusBadge, { thresholdStatusToTone } from '@/components/Common/StatusBadge'
@@ -15,10 +15,13 @@ import {
 } from '@/redux/slices/issuesSlice'
 import { fetchLdcCertificates } from '@/services/ldcService'
 import { formatCurrency, formatDate } from '@/utils/utils'
+import { downloadCsv } from '@/utils/csvExport'
 // formatStatusLabel was only used by the (disabled) Vendor Threshold Tracker.
 import { Bar, BarChart, CartesianGrid, LabelList, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import SearchInput from '@/components/Common/SearchInput'
 import '@/components/Common/Common.css'
+// Chart expand button and popup: same look as the Dashboard's.
+import '@/pages/Dashboard/Dashboard.css'
 import './ThresholdMonitoring.css'
 
 const roundToTwo = (value) => Math.round(Number(value || 0) * 100) / 100
@@ -40,7 +43,13 @@ const CRORE = 10000000
 const toCrore = (value) => roundToTwo(Number(value || 0) / CRORE)
 const TOP_LIMIT_BARS = 5
 const TOP_TREND_LINES = 4
+// Expanded charts: the top 10 only, with no "Other" bar / line.
+const TOP_EXPANDED = 10
 const TREND_COLORS = ['#E01330', '#2563EB', '#10B981', '#F59E0B', '#64748B']
+const TREND_COLORS_EXPANDED = [
+  '#E01330', '#2563EB', '#10B981', '#F59E0B', '#7C3AED',
+  '#0891B2', '#DB2777', '#65A30D', '#EA580C', '#475569',
+]
 // Worst-first ranking used to pick a PAN's overall utilization status.
 const LDC_STATUS_RANK = { safe: 0, warning: 1, high_warning: 2, exhausted: 3, over_utilized: 4 }
 const TODAY = new Date()
@@ -79,6 +88,7 @@ export default function ThresholdMonitoring() {
   // const [activeTracker, setActiveTracker] = useState('ldc')
   const [ldcCertificates, setLdcCertificates] = useState([])
   const [expandedLdcKey, setExpandedLdcKey] = useState(null)
+  const [expandedChart, setExpandedChart] = useState(null) // 'limitVsUsed' | 'trend' | null
   // const vendors = useSelector(selectThresholdVendors)
   const ldcUtilization = useSelector(selectLdcUtilization)
   const validationRows = useSelector(selectActiveValidationRows)
@@ -230,9 +240,9 @@ export default function ThresholdMonitoring() {
   const ldcWarning = currentLdcUtilization.filter((r) => ['warning', 'high_warning'].includes(r.status))
   const ldcCritical = currentLdcUtilization.filter((r) => ['exhausted', 'over_utilized'].includes(r.status))
 
-  const ldcLimitVsUsedData = useMemo(() => {
-    // One bar per PAN, like the tracker table: PANs holding an active
-    // certificate, by total used across their certificates, highest first.
+  // One bar per PAN, like the tracker table: PANs holding an active
+  // certificate, by total used across their certificates, highest first.
+  const ldcActivePans = useMemo(() => {
     const byPan = new Map()
     for (const cert of [...currentLdcUtilization, ...unusedActiveCertificates]) {
       const pan = cert.pan || '—'
@@ -246,11 +256,15 @@ export default function ThresholdMonitoring() {
       }
       if (cert.validityLabel === 'Active') group.active = true
     }
-    const rows = [...byPan.values()]
+    return [...byPan.values()]
       .filter((group) => group.active)
       .sort((a, b) => (b.used - a.used) || (Number(b.limit || 0) - Number(a.limit || 0)))
-    const visible = rows.slice(0, TOP_LIMIT_BARS)
-    const rest = rows.slice(TOP_LIMIT_BARS)
+  }, [currentLdcUtilization, unusedActiveCertificates])
+
+  // Card: top 5 plus an "Other (n)" bar. Expanded: top 10, no "Other".
+  const buildLimitVsUsedData = (top, withOther) => {
+    const visible = ldcActivePans.slice(0, top)
+    const rest = ldcActivePans.slice(top)
     const data = visible.map((row) => ({
       certificate: row.pan,
       vendor: `${row.vendor || '—'} · ${row.certificates.join(', ')}`,
@@ -258,7 +272,7 @@ export default function ThresholdMonitoring() {
       used: toCrore(row.used),
       available: row.available == null ? null : toCrore(row.available),
     }))
-    if (rest.length) {
+    if (withOther && rest.length) {
       data.push({
         certificate: `Other (${rest.length})`,
         vendor: 'Remaining active PANs',
@@ -268,20 +282,24 @@ export default function ThresholdMonitoring() {
       })
     }
     return data
-  }, [currentLdcUtilization, unusedActiveCertificates])
+  }
+  const ldcLimitVsUsedData = useMemo(() => buildLimitVsUsedData(TOP_LIMIT_BARS, true), [ldcActivePans]) // eslint-disable-line react-hooks/exhaustive-deps
+  const ldcLimitVsUsedExpanded = useMemo(() => buildLimitVsUsedData(TOP_EXPANDED, false), [ldcActivePans]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const ldcTrendSeries = useMemo(() => {
+  // Card: top 4 lines plus "Other". Expanded: top 10 lines, no "Other".
+  const buildTrendSeries = (top, withOther) => {
     const rowsWithMonthlyUsage = currentLdcUtilization.filter((row) => Array.isArray(row.monthlyUsage) && row.monthlyUsage.length)
     if (!rowsWithMonthlyUsage.length) return { data: [], keys: [] }
 
     const topRows = [...rowsWithMonthlyUsage]
       .sort(compareForCharts)
-      .slice(0, TOP_TREND_LINES)
+      .slice(0, top)
     const topCertificates = new Set(topRows.map((row) => row.certificateNumber))
     const months = new Map()
 
     for (const row of rowsWithMonthlyUsage) {
       const key = topCertificates.has(row.certificateNumber) ? row.certificateNumber : 'Other'
+      if (key === 'Other' && !withOther) continue
       for (const item of row.monthlyUsage) {
         if (!months.has(item.monthKey)) {
           months.set(item.monthKey, { monthKey: item.monthKey, month: item.month })
@@ -293,7 +311,7 @@ export default function ThresholdMonitoring() {
 
     const sortedMonths = [...months.values()].sort((a, b) => a.monthKey.localeCompare(b.monthKey))
     const keys = [...topRows.map((row) => row.certificateNumber)]
-    if (rowsWithMonthlyUsage.length > topRows.length) keys.push('Other')
+    if (withOther && rowsWithMonthlyUsage.length > topRows.length) keys.push('Other')
 
     const cumulative = Object.fromEntries(keys.map((key) => [key, 0]))
     const data = sortedMonths.map((row) => {
@@ -306,7 +324,126 @@ export default function ThresholdMonitoring() {
     })
 
     return { data, keys }
-  }, [currentLdcUtilization])
+  }
+  const ldcTrendSeries = useMemo(() => buildTrendSeries(TOP_TREND_LINES, true), [currentLdcUtilization]) // eslint-disable-line react-hooks/exhaustive-deps
+  const ldcTrendExpanded = useMemo(() => buildTrendSeries(TOP_EXPANDED, false), [currentLdcUtilization]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const crTooltip = (value, name) => [`₹${Number(value || 0).toLocaleString('en-IN')} Cr`, name]
+  const tooltipStyle = { borderRadius: 8, border: '1px solid #E5E7EB', fontSize: 12, padding: '6px 10px' }
+
+  function renderLimitVsUsed({ height = 220, expanded = false } = {}) {
+    const data = expanded ? ldcLimitVsUsedExpanded : ldcLimitVsUsedData
+    if (!data.length) {
+      return (
+        <div className="data-table-empty" style={{ height, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          No active LDC certificates for the vendors in this upload
+        </div>
+      )
+    }
+    return (
+      <ResponsiveContainer width="100%" height={height}>
+        <BarChart data={data} margin={{ top: expanded ? 18 : 2, right: 4, left: -10, bottom: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
+          <XAxis dataKey="certificate" tick={{ fontSize: expanded ? 11 : 10, fill: '#64748B', fontFamily: 'JetBrains Mono' }} axisLine={{ stroke: '#E5E7EB' }} tickLine={false} interval={0} />
+          <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
+          <Tooltip
+            contentStyle={tooltipStyle}
+            formatter={crTooltip}
+            labelFormatter={(label, rows) => {
+              const row = rows?.[0]?.payload
+              return row?.vendor ? `${label} · ${row.vendor}` : label
+            }}
+            cursor={{ fill: '#F8FAFC' }}
+          />
+          <Legend wrapperStyle={{ fontSize: 11 }} />
+          <Bar dataKey="limit" fill="#CBD5E1" radius={[4, 4, 0, 0]} maxBarSize={expanded ? 32 : 24} name="Limit" />
+          <Bar dataKey="used" fill="#E01330" radius={[4, 4, 0, 0]} maxBarSize={expanded ? 32 : 24} name="Used">
+            {/* Used is often tiny next to the limit, so print its value. */}
+            <LabelList
+              dataKey="used"
+              position="top"
+              formatter={(value) => (Number(value) > 0 ? `₹${Number(value).toLocaleString('en-IN')} Cr` : '')}
+              style={{ fontSize: 10, fill: '#E01330', fontWeight: 600 }}
+            />
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    )
+  }
+
+  function renderTrend({ height = 220, expanded = false } = {}) {
+    const series = expanded ? ldcTrendExpanded : ldcTrendSeries
+    const colors = expanded ? TREND_COLORS_EXPANDED : TREND_COLORS
+    if (!series.data.length) {
+      return (
+        <div className="data-table-empty" style={{ height }}>
+          Re-analyse the SAP file to build month-wise LDC utilization from posting dates.
+        </div>
+      )
+    }
+    return (
+      <ResponsiveContainer width="100%" height={height}>
+        <LineChart data={series.data} margin={{ top: 2, right: 10, left: -10, bottom: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
+          <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#E5E7EB' }} tickLine={false} />
+          <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
+          <Tooltip contentStyle={tooltipStyle} formatter={crTooltip} cursor={{ stroke: '#E5E7EB' }} />
+          <Legend wrapperStyle={{ fontSize: 11 }} />
+          {series.keys.map((key, index) => (
+            <Line
+              key={key}
+              type="monotone"
+              dataKey={key}
+              stroke={colors[index % colors.length]}
+              strokeWidth={2}
+              dot={false}
+              name={key}
+            />
+          ))}
+        </LineChart>
+      </ResponsiveContainer>
+    )
+  }
+
+  const chartDefinitions = {
+    limitVsUsed: {
+      title: 'LDC Limit vs Used Amount',
+      subtitle: 'PANs with an active certificate · top 5 by used, highest first · ₹ crore',
+      expandedSubtitle: 'PANs with an active certificate · top 10 by used, highest first · ₹ crore',
+      render: renderLimitVsUsed,
+    },
+    trend: {
+      title: 'LDC Utilization Trend Over Time',
+      subtitle: 'Cumulative used base by posting month · active first, highest used first',
+      expandedSubtitle: 'Cumulative used base by posting month · top 10 certificates, active first, highest used first',
+      render: renderTrend,
+    },
+  }
+  const expandedChartConfig = expandedChart ? chartDefinitions[expandedChart] : null
+
+  function renderChartCard(chartKey) {
+    const chart = chartDefinitions[chartKey]
+    return (
+      <div className="chart-card">
+        <div className="chart-card-header">
+          <div>
+            <p className="chart-title">{chart.title}</p>
+            <p className="chart-subtitle">{chart.subtitle}</p>
+          </div>
+          <button
+            className="dashboard-chart-expand-btn"
+            type="button"
+            title={`Expand ${chart.title}`}
+            aria-label={`Expand ${chart.title}`}
+            onClick={() => setExpandedChart(chartKey)}
+          >
+            <Maximize2 size={14} />
+          </button>
+        </div>
+        {chart.render()}
+      </div>
+    )
+  }
 
   // ---- Vendor Threshold Tracker (disabled): summary cards and table columns ----
   // const summaryCards = [
@@ -342,6 +479,49 @@ export default function ThresholdMonitoring() {
   //       : <div style={{ width: 130 }}><ProgressBar value={r.progress} showLabel /></div>
   //   )},
   // ]
+
+  // Export: every vendor under every active certificate (the search box does
+  // not narrow it), one row per vendor + certificate, with the certificate's
+  // limit / utilization and the vendor's own share, as the tracker shows them.
+  const activeLdcCertificates = useMemo(
+    () => [...currentLdcUtilization, ...unusedActiveCertificates].filter((cert) => cert.validityLabel === 'Active'),
+    [currentLdcUtilization, unusedActiveCertificates],
+  )
+
+  function exportActiveLdc() {
+    const rows = activeLdcCertificates
+      .flatMap((cert) => {
+        const vendors = cert.vendors?.length
+          ? cert.vendors
+          : [{ vendorId: cert.vendorId || cert.vendorCode || '—', vendor: cert.vendor || '—', used: Number(cert.used || 0), transactions: cert.transactions }]
+        return vendors.map((vendor) => ({ cert, vendor }))
+      })
+      .sort((a, b) => String(a.cert.pan || '').localeCompare(String(b.cert.pan || ''))
+        || String(a.cert.certificateNumber || '').localeCompare(String(b.cert.certificateNumber || ''))
+        || Number(b.vendor.used || 0) - Number(a.vendor.used || 0))
+    const amount = (value) => (value == null || value === '' ? '' : roundToTwo(value))
+    downloadCsv(`ldc-active-certificates-${new Date().toISOString().slice(0, 10)}.csv`, [
+      { label: 'PAN', value: ({ cert }) => cert.pan || '' },
+      { label: 'Vendor Code', value: ({ vendor }) => vendor.vendorId || '' },
+      { label: 'Vendor Name', value: ({ vendor }) => vendor.vendor || '' },
+      { label: 'Certificate No.', value: ({ cert }) => cert.certificateNumber || '' },
+      { label: 'Section', value: ({ cert }) => cert.section || '' },
+      { label: 'Exemption %', value: ({ cert }) => cert.approvedRate ?? '' },
+      { label: 'Valid From', value: ({ cert }) => (cert.validFrom ? formatDate(cert.validFrom) : '') },
+      { label: 'Valid To', value: ({ cert }) => (cert.validTo ? formatDate(cert.validTo) : '') },
+      { label: 'Cert Status', value: ({ cert }) => cert.validityLabel || '' },
+      { label: 'LDC Limit (₹)', value: ({ cert }) => (cert.limit == null ? 'Not set' : amount(cert.limit)) },
+      { label: 'Certificate Utilized (₹)', value: ({ cert }) => amount(cert.used || 0) },
+      { label: 'Balance (₹)', value: ({ cert }) => amount(cert.available) },
+      { label: 'Utilization %', value: ({ cert }) => cert.utilization ?? '' },
+      { label: 'Utilization Status', value: ({ cert }) => cert.statusLabel || '' },
+      { label: 'Vendor Utilized (₹)', value: ({ vendor }) => amount(vendor.used || 0) },
+      { label: 'Vendor Share of Certificate %', value: ({ cert, vendor }) => (
+        Number(cert.used) ? roundToTwo((Number(vendor.used || 0) / Number(cert.used)) * 100) : ''
+      ) },
+      { label: 'Vendor Transactions', value: ({ vendor }) => vendor.transactions || 0 },
+    ], rows)
+  }
 
   const ldcStatusTone = (status) => {
     if (status === 'over_utilized' || status === 'exhausted') return 'danger'
@@ -513,7 +693,17 @@ export default function ThresholdMonitoring() {
         </div>
         <div className="issues-header-actions">
           <LiveDataBadge />
-          <button className="btn btn-outline" type="button"><Download size={14} />Export</button>
+          <button
+            className="btn btn-outline"
+            type="button"
+            onClick={exportActiveLdc}
+            disabled={!activeLdcCertificates.length}
+            title={activeLdcCertificates.length
+              ? `Download every vendor under the ${activeLdcCertificates.length} active LDC certificate(s) as CSV`
+              : 'No active LDC certificates to export'}
+          >
+            <Download size={14} />Export
+          </button>
         </div>
       </div>
 
@@ -564,86 +754,34 @@ export default function ThresholdMonitoring() {
       )}
 
       <div className="chart-grid-2col">
-        <div className="chart-card">
-          <div className="chart-card-header">
-            <div>
-              <p className="chart-title">LDC Limit vs Used Amount</p>
-              <p className="chart-subtitle">PANs with an active certificate · top 5 by used, highest first · ₹ crore</p>
-            </div>
-          </div>
-          {ldcLimitVsUsedData.length === 0 ? (
-            <div className="data-table-empty" style={{ height: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              No active LDC certificates for the vendors in this upload
-            </div>
-          ) : (
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={ldcLimitVsUsedData} margin={{ top: 2, right: 4, left: -10, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
-              <XAxis dataKey="certificate" tick={{ fontSize: 10, fill: '#64748B', fontFamily: 'JetBrains Mono' }} axisLine={{ stroke: '#E5E7EB' }} tickLine={false} interval={0} />
-              <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
-              <Tooltip
-                contentStyle={{ borderRadius: 8, border: '1px solid #E5E7EB', fontSize: 12, padding: '6px 10px' }}
-                formatter={(value, name) => [`₹${Number(value || 0).toLocaleString('en-IN')} Cr`, name]}
-                labelFormatter={(label, rows) => {
-                  const row = rows?.[0]?.payload
-                  return row?.vendor ? `${label} · ${row.vendor}` : label
-                }}
-                cursor={{ fill: '#F8FAFC' }}
-              />
-              <Legend wrapperStyle={{ fontSize: 11 }} />
-              <Bar dataKey="limit" fill="#CBD5E1" radius={[4, 4, 0, 0]} maxBarSize={24} name="Limit" />
-              <Bar dataKey="used" fill="#E01330" radius={[4, 4, 0, 0]} maxBarSize={24} name="Used">
-                {/* Used is often tiny next to the limit, so print its value. */}
-                <LabelList
-                  dataKey="used"
-                  position="top"
-                  formatter={(value) => (Number(value) > 0 ? `₹${Number(value).toLocaleString('en-IN')} Cr` : '')}
-                  style={{ fontSize: 10, fill: '#E01330', fontWeight: 600 }}
-                />
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-          )}
-        </div>
-        <div className="chart-card">
-          <div className="chart-card-header">
-            <div>
-              <p className="chart-title">LDC Utilization Trend Over Time</p>
-              <p className="chart-subtitle">Cumulative used base by posting month · active first, highest used first</p>
-            </div>
-          </div>
-          {ldcTrendSeries.data.length ? (
-            <ResponsiveContainer width="100%" height={220}>
-              <LineChart data={ldcTrendSeries.data} margin={{ top: 2, right: 10, left: -10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
-                <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#E5E7EB' }} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  contentStyle={{ borderRadius: 8, border: '1px solid #E5E7EB', fontSize: 12, padding: '6px 10px' }}
-                  formatter={(value, name) => [`₹${Number(value || 0).toLocaleString('en-IN')} Cr`, name]}
-                  cursor={{ stroke: '#E5E7EB' }}
-                />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-                {ldcTrendSeries.keys.map((key, index) => (
-                  <Line
-                    key={key}
-                    type="monotone"
-                    dataKey={key}
-                    stroke={TREND_COLORS[index % TREND_COLORS.length]}
-                    strokeWidth={2}
-                    dot={false}
-                    name={key}
-                  />
-                ))}
-              </LineChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="data-table-empty" style={{ height: 220 }}>
-              Re-analyse the SAP file to build month-wise LDC utilization from posting dates.
-            </div>
-          )}
-        </div>
+        {renderChartCard('limitVsUsed')}
+        {renderChartCard('trend')}
       </div>
+
+      {expandedChartConfig && (
+        <div className="dashboard-chart-modal-overlay open" onClick={() => setExpandedChart(null)}>
+          <div className="dashboard-chart-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="dashboard-chart-modal-header">
+              <div>
+                <p className="chart-title">{expandedChartConfig.title}</p>
+                <p className="chart-subtitle">{expandedChartConfig.expandedSubtitle}</p>
+              </div>
+              <button
+                className="dashboard-chart-expand-btn"
+                type="button"
+                title="Collapse chart"
+                aria-label="Collapse chart"
+                onClick={() => setExpandedChart(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="dashboard-chart-modal-body">
+              {expandedChartConfig.render({ height: 430, expanded: true })}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="table-card">
         <div className="table-card-header">

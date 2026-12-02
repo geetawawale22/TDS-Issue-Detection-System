@@ -395,7 +395,8 @@ function serverTableRow(row, view, rowNumber) {
       legacySection: primaryIssue?.legacySection,
       ruleSection: primaryIssue?.ruleSection,
       newSection: primaryIssue?.newSection,
-      plainEnglish: primaryIssue?.plainEnglish,
+      // Saved issues carry the rule's message as `description` (no plainEnglish).
+      plainEnglish: primaryIssue?.plainEnglish ?? primaryIssue?.description,
       recommendedAction: primaryIssue?.recommendedAction,
       status: 'issue',
       issueStatus: primaryIssue?.status,

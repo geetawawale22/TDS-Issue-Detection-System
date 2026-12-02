@@ -6,7 +6,9 @@ import {
   ArrowRight, CheckCircle2, ChevronLeft, ChevronRight, Code2, Download, Eye,
   FileText, Loader2, Plus, RotateCcw, Search, ShieldCheck, Square, Table2, X, Zap,
 } from 'lucide-react'
-import { fetchSapDataConfig, getLatestSapAnalysisJob, importLdcFromSap, querySapTable } from '@/services/sapDataService'
+import {
+  exportSapTableCsv, fetchSapDataConfig, getLatestSapAnalysisJob, importLdcFromSap, querySapTable,
+} from '@/services/sapDataService'
 import {
   ACTIVE_STATUSES, startSapAnalysis, stopSapAnalysis, subscribeSapAnalysisJob,
 } from '@/utils/sapAnalysisJob'
@@ -245,7 +247,7 @@ export default function SapDataApiPanel() {
   // Field names seen in data fetched from each table: drive column suggestions
   // and which candidate column name a filter uses.
   const [fieldsByTable, setFieldsByTable] = useState(readSavedFields)
-  const [busy, setBusy] = useState('') // '' | 'preview' | 'process'
+  const [busy, setBusy] = useState('') // '' | 'preview' | 'process' | 'export'
   const [result, setResult] = useState(null)
   const [lastQuery, setLastQuery] = useState(null)
   const [processed, setProcessed] = useState(null)
@@ -461,14 +463,42 @@ export default function SapDataApiPanel() {
     columns.map((name) => ({ label: name, value: (row) => displayValue(row[name]) })),
     result.rows,
   )
-  const downloadRowsJson = () => {
-    const blob = new Blob([JSON.stringify(result.rows, null, 2)], { type: 'application/json' })
+  const saveBlob = (blob, fileName) => {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `${fileBase}.json`
+    link.download = fileName
     link.click()
     URL.revokeObjectURL(url)
+  }
+  const downloadRowsJson = () => saveBlob(
+    new Blob([JSON.stringify(result.rows, null, 2)], { type: 'application/json' }),
+    `${fileBase}.json`,
+  )
+  // Every row of the previewed filters (and search), not just the page shown.
+  async function downloadAllCsv() {
+    if (!lastQuery || busy) return
+    setBusy('export')
+    setError('')
+    try {
+      const { blob, rowCount, warning } = await exportSapTableCsv({
+        table: lastQuery.table, otherConditions: lastQuery.otherConditions,
+      })
+      saveBlob(blob, `${lastQuery.table}-all.csv`)
+      toast.success(rowCount != null ? `Downloaded ${rowCount.toLocaleString('en-IN')} rows` : 'Downloaded all rows')
+      if (warning) setError(warning)
+    } catch (err) {
+      // A blob response carries the error message as a Blob: read it back.
+      let message = errorText(err, 'The download failed.')
+      const data = err.response?.data
+      if (data instanceof Blob) {
+        try { message = JSON.parse(await data.text()).detail || message } catch { /* keep message */ }
+      }
+      setError(message)
+      toast.error(message)
+    } finally {
+      setBusy('')
+    }
   }
 
   const firstRow = result ? (result.pageNo - 1) * result.pageSize + 1 : 0
@@ -741,8 +771,18 @@ export default function SapDataApiPanel() {
               <button className="sap-api-icon-btn" type="button" onClick={() => goToPage(result.pageNo + 1)} disabled={!!busy || !hasNextPage} aria-label="Next page">
                 <ChevronRight size={15} />
               </button>
-              <button className="btn btn-outline sap-api-btn" type="button" onClick={downloadRowsCsv} disabled={!result.rowCount}><Download size={14} />CSV</button>
-              <button className="btn btn-outline sap-api-btn" type="button" onClick={downloadRowsJson} disabled={!result.rowCount}><Download size={14} />JSON</button>
+              <button className="btn btn-outline sap-api-btn" type="button" onClick={downloadRowsCsv} disabled={!result.rowCount} title="Download the rows on this page as CSV"><Download size={14} />Page CSV</button>
+              <button className="btn btn-outline sap-api-btn" type="button" onClick={downloadRowsJson} disabled={!result.rowCount} title="Download the rows on this page as JSON"><Download size={14} />Page JSON</button>
+              <button
+                className="btn btn-primary sap-api-btn"
+                type="button"
+                onClick={downloadAllCsv}
+                disabled={!!busy || !result.rowCount}
+                title="Download every row matching these filters (all pages) as one CSV"
+              >
+                {busy === 'export' ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+                {busy === 'export' ? 'Preparing…' : `Download all${total !== null ? ` (${total.toLocaleString('en-IN')})` : ''}`}
+              </button>
             </div>
           </div>
           {lastQuery && (
