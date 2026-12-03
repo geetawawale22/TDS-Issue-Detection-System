@@ -13,6 +13,7 @@ import {
   deriveThresholdConsumptionTrend,
   deriveMonthlyComparison,
   deriveVendorMonthlyTrend,
+  topVendorRows,
 } from '@/utils/liveAnalytics'
 import { getFinancialYear } from '@/utils/utils'
 import {
@@ -204,9 +205,12 @@ const initialState = {
   dashboardSectionFilter:    'all',
   dashboardIssueTypeFilter:  'all',
   dashboardTdsDeductionFilter: 'all',
-  // Every saved issue across runs (tracked_issues), for the Dashboard. null
-  // until loaded; the Dashboard then falls back to the latest upload's issues.
-  trackedIssues: null,
+  // Saved issues of every run (tracked_issues) as the Dashboard shows them:
+  // { cells, topVendors } added up on the server under the Dashboard filters.
+  // null until loaded; the Dashboard then falls back to the latest upload's issues.
+  trackedDashboard: null,
+  // Dropdowns and open issue count for one company / FY: { scope, vendors, sections, open }.
+  trackedOptions: null,
   selectedIssueId: null,
   drawerOpen:      false,
 
@@ -225,7 +229,21 @@ const issuesSlice = createSlice({
   name: 'issues',
   initialState,
   reducers: {
-    setTrackedIssues: (state, action) => { state.trackedIssues = action.payload },
+    setTrackedDashboard: (state, action) => {
+      const data = action.payload
+      state.trackedDashboard = data && {
+        // Shaped like issues (see cellCount in liveAnalytics); mid-month, so no time zone moves it.
+        cells: (data.cells || []).map(({ month, count, ...cell }) => ({ ...cell, date: month ? `${month}-15` : null, cellCount: count })),
+        topVendors: data.topVendors || [],
+      }
+    },
+    setTrackedOptions: (state, action) => {
+      const { vendors = [], ...options } = action.payload
+      state.trackedOptions = {
+        ...options,
+        vendors: vendors.map(({ vendorCode, supplierNames }) => ({ vendorCode, supplierName: supplierLabel(supplierNames) })),
+      }
+    },
     setSearchQuery:    (state, action) => { state.searchQuery     = action.payload },
     setVendorFilter:   (state, action) => { state.vendorFilter    = action.payload },
     setSectionFilter:  (state, action) => { state.sectionFilter   = action.payload },
@@ -372,7 +390,7 @@ const issuesSlice = createSlice({
 })
 
 export const {
-  setTrackedIssues,
+  setTrackedDashboard, setTrackedOptions,
   setSearchQuery, setVendorFilter, setSectionFilter, setSeverityFilter,
   setStatusFilter, setIssueTypeFilter, setIssueDateRange, setProfitCenterFilter, setDashboardDateFromFilter,
   setDashboardDateToFilter, setDashboardMonthFilter, setDashboardVendorCodeFilter,
@@ -509,6 +527,12 @@ export function selectActiveVendorCodeOptions(state) {
   return vendorCodeOptionsFrom(selectActiveIssues(state))
 }
 
+/** "Acme Ltd", or "Acme Ltd +1" when a vendor code is saved under several names. */
+export function supplierLabel(supplierNames) {
+  const names = [...supplierNames].filter(Boolean).sort()
+  return names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0] || ''
+}
+
 function vendorCodeOptionsFrom(issues) {
   const byCode = new Map()
   for (const issue of issues) {
@@ -518,11 +542,7 @@ function vendorCodeOptionsFrom(issues) {
   }
 
   return [...byCode.entries()]
-    .map(([vendorCode, supplierNames]) => {
-      const names = [...supplierNames].filter(Boolean).sort()
-      const supplierName = names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0] || ''
-      return { vendorCode, supplierName }
-    })
+    .map(([vendorCode, supplierNames]) => ({ vendorCode, supplierName: supplierLabel(supplierNames) }))
     .sort((a, b) => a.vendorCode.localeCompare(b.vendorCode))
 }
 
@@ -556,31 +576,34 @@ function matchesTdsDeductionFilter(row, filter) {
   return true
 }
 
-/**
- * Issues the Dashboard counts: every saved issue across runs (each once, open
- * and resolved) once loaded, so yesterday's and today's issues add up; until
- * then, the latest upload's issues.
- */
-export function selectDashboardSourceIssues(state) {
-  const tracked = state.issues.trackedIssues
-  // Saved issues are real data even before a file is uploaded in this browser,
-  // so they always follow the selected company and financial year.
-  return tracked ? scopeRowsToCompanyAndFY(tracked, state) : selectActiveIssues(state)
+/** Company and financial year picked in the app header, as a key. */
+export function selectTrackedScope(state) {
+  return `${state.app.selectedCompanyCode || ''}|${state.app.financialYear || ''}`
 }
 
+/** Whether the Dashboard counts the saved issues of every run (else the latest upload's). */
 export function selectUsesTrackedIssues(state) {
-  return Boolean(state.issues.trackedIssues)
+  return Boolean(state.issues.trackedDashboard)
 }
 
 export function selectDashboardSections(state) {
-  return [...new Set(selectDashboardSourceIssues(state).map((i) => i.section).filter(Boolean))].sort()
+  if (selectUsesTrackedIssues(state)) return state.issues.trackedOptions?.sections || []
+  return [...new Set(selectActiveIssues(state).map((i) => i.section).filter(Boolean))].sort()
 }
 
 export function selectDashboardVendorCodeOptions(state) {
-  return vendorCodeOptionsFrom(selectDashboardSourceIssues(state))
+  if (selectUsesTrackedIssues(state)) return state.issues.trackedOptions?.vendors || []
+  return vendorCodeOptionsFrom(selectActiveIssues(state))
 }
 
+/**
+ * Issues the Dashboard counts: every saved issue across runs (each once, open
+ * and resolved) once loaded, so yesterday's and today's issues add up; until
+ * then, the latest upload's issues. The saved ones come as cells the server
+ * already filtered and added up.
+ */
 export function selectDashboardIssues(state) {
+  if (selectUsesTrackedIssues(state)) return state.issues.trackedDashboard.cells
   const {
     dashboardDateFromFilter,
     dashboardDateToFilter,
@@ -592,7 +615,7 @@ export function selectDashboardIssues(state) {
     dashboardTdsDeductionFilter,
   } = state.issues
 
-  return selectDashboardSourceIssues(state).filter((issue) => {
+  return selectActiveIssues(state).filter((issue) => {
     if (!matchesTdsDeductionFilter(issue, dashboardTdsDeductionFilter)) return false
     const dateKey = issueDateKey(issue)
     if (dashboardDateFromFilter && (!dateKey || dateKey < dashboardDateFromFilter)) return false
@@ -641,13 +664,13 @@ export function selectDashboardTdsDeductionCounts(state) {
 
 export function selectDashboardKpis(state) {
   const issues = selectDashboardIssues(state)
-  if (state.issues.trackedIssues) {
+  if (selectUsesTrackedIssues(state)) {
     // Issue counts cover every run; transactions are only known for the latest file.
     const kpis = deriveDashboardKpis(issues, null)
     return {
       ...kpis,
       transactions: state.issues.uploadMeta?.stats?.transactionsBuilt ?? state.issues.uploadMeta?.stats?.rowsRead ?? 0,
-      partlyCorrected: issues.filter((i) => i.partlyCorrected).length,
+      partlyCorrected: issues.reduce((sum, cell) => sum + (cell.partlyCorrected || 0), 0),
       isLive: true,
     }
   }
@@ -669,6 +692,9 @@ export function selectIssuesByType(state) {
 }
 
 export function selectTopVendors(state) {
+  if (selectUsesTrackedIssues(state)) {
+    return topVendorRows(state.issues.trackedDashboard.topVendors.map(({ vendor, count }) => [vendor, count]))
+  }
   return deriveTopVendors(selectDashboardIssues(state))
 }
 

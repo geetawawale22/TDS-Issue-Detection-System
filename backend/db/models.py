@@ -346,6 +346,18 @@ class TrackedIssue(Base):
     __table_args__ = (
         Index("ix_tracked_issues_status_company", "status", "company_code"),
         Index("ix_tracked_issues_company_doc", "company_code", "doc_no"),
+        # Open / Resolved issue lists, newest first, without sorting the whole table.
+        Index("ix_tracked_issues_status_seen", "status", "last_seen_at", "id"),
+        # Issue cards (Open Issues summary) answered from the index alone.
+        Index(
+            "ix_tracked_issues_cards", "status", "posting_date", "company_code", "severity", "report_category",
+            "tds_amount", "tax_impact", "remaining_shortfall", "first_seen_run_id",
+        ),
+        # Dashboard cards and charts answered from the index alone.
+        Index(
+            "ix_tracked_issues_dashboard", "posting_date", "company_code", "status", "severity", "section",
+            "category", "vendor_code", "vendor_name", "tds_amount", "remaining_shortfall",
+        ),
     )
 
 
@@ -371,7 +383,7 @@ class LedgerLine(Base):
     # amount in group totals, so a second withholding never doubles the invoice.
     is_primary_entry = Column(Boolean, nullable=False, default=True)
 
-    group_key = Column(String(200), nullable=False, index=True)
+    group_key = Column(String(200), nullable=False)
     clearing_document = Column(String(50), nullable=True)
     clearing_fiscal_year = Column(String(10), nullable=True)
     # Clearing taken from a later line that references this one (REBZG) when
@@ -418,6 +430,22 @@ class LedgerLine(Base):
         ),
         Index("ix_ledger_lines_company_doc", "company_code", "doc_no"),
         Index("ix_ledger_lines_company_reference", "company_code", "reference_document"),
+        # A group's lines inside a date range, without reading the (wide) rows.
+        Index("ix_ledger_lines_group_date", "group_key", "posting_date", "company_code"),
+        # Vendor filter; LDC utilization looks lines up by vendor code or PAN.
+        Index("ix_ledger_lines_vendor_date", "vendor_code", "posting_date"),
+        Index("ix_ledger_lines_vendor_name", "vendor_name", "vendor_code"),
+        Index("ix_ledger_lines_vendor_pan", "vendor_pan"),
+        # Everything the stored totals add up (services/ledger_totals.py), so
+        # rebuilding them reads these indexes and not the wide rows.
+        Index(
+            "ix_ledger_lines_totals", "company_code", "posting_date", "gl_account", "section", "section_label",
+            "sap_rate", "ldc_certificate", "ldc_rate", "ldc_expected_rate", "profit_center", "doc_type",
+            "base_amount", "tds_amount", "rate_check_na", "has_open_issue",
+        ),
+        Index("ix_ledger_lines_vendor_totals", "company_code", "posting_date", "vendor_code", "vendor_name", "tds_amount"),
+        # Lines whose issue was resolved since (issue flags after a run).
+        Index("ix_ledger_lines_open_issue", "has_open_issue", "company_code", "fiscal_year", "doc_no"),
     )
 
 
@@ -458,6 +486,132 @@ class LedgerGroup(Base):
     min_posting_date = Column(Date, nullable=True)
     max_posting_date = Column(Date, nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        # Document Ledger cards (counts by status) and page order from the index alone.
+        Index(
+            "ix_ledger_groups_page", "status", "anchor_doc", "id",
+            "open_item", "company_code", "min_posting_date", "max_posting_date",
+        ),
+    )
+
+
+# ============================================================
+# STORED TOTALS
+# Worked out from ledger_lines / tracked_issues after every run and manual
+# correction (services/ledger_totals.py, services/report_lines.py), so pages
+# read a few thousand rows instead of every saved line. Nothing here is
+# entered by a user: all of it can be rebuilt from the saved lines.
+# ============================================================
+
+class LedgerTotal(Base):
+    """Ledger lines summed per company, month and GL Ledger key (GL Ledger, dropdowns, counts)."""
+    __tablename__ = "ledger_totals"
+
+    id = Column(Integer, primary_key=True)
+    company_code = Column(String(10), nullable=False, default="")
+    month = Column(Integer, nullable=True)  # posting month as YYYYMM; NULL = no posting date
+    gl_account = Column(String(30), nullable=True)
+    section = Column(String(100), nullable=True)
+    section_label = Column(String(150), nullable=True)
+    sap_rate = Column(Numeric(9, 4), nullable=True)
+    ldc_certificate = Column(String(100), nullable=True)
+    ldc_rate = Column(Numeric(9, 4), nullable=True)
+    ldc_expected_rate = Column(Numeric(9, 4), nullable=True)
+    profit_center = Column(String(50), nullable=True)
+    doc_type = Column(String(10), nullable=True)  # upper case
+    row_count = Column(Integer, nullable=False, default=0)
+    base_amount = Column(Numeric(20, 2), nullable=False, default=0)
+    tds_amount = Column(Numeric(20, 2), nullable=False, default=0)
+    deducted_rows = Column(Integer, nullable=False, default=0)
+    matched_rows = Column(Integer, nullable=False, default=0)
+    mismatched_rows = Column(Integer, nullable=False, default=0)
+    checked_base = Column(Numeric(20, 2), nullable=False, default=0)
+    checked_tds = Column(Numeric(20, 2), nullable=False, default=0)
+    issue_rows = Column(Integer, nullable=False, default=0)
+
+    __table_args__ = (Index("ix_ledger_totals_company_month", "company_code", "month"),)
+
+
+class LedgerVendorTotal(Base):
+    """Ledger lines counted per company, month and vendor (vendor dropdown, Dashboard counts)."""
+    __tablename__ = "ledger_vendor_totals"
+
+    id = Column(Integer, primary_key=True)
+    company_code = Column(String(10), nullable=False, default="")
+    month = Column(Integer, nullable=True)
+    vendor_code = Column(String(50), nullable=True)
+    vendor_name = Column(String(255), nullable=True)
+    row_count = Column(Integer, nullable=False, default=0)
+    deducted_rows = Column(Integer, nullable=False, default=0)
+
+    __table_args__ = (
+        Index("ix_ledger_vendor_totals_company_month", "company_code", "month"),
+        Index("ix_ledger_vendor_totals_vendor", "vendor_code"),
+    )
+
+
+class ReportLine(Base):
+    """TDS Category Report: one narrow row per ledger line that has a report row.
+
+    The category, status and amounts as they stand now (resolutions applied),
+    so the report's counts, totals and pages come from the database. The full
+    row shown on screen is still built from ``ledger_lines.report``.
+    """
+    __tablename__ = "report_lines"
+
+    line_id = Column(Integer, primary_key=True, autoincrement=False)  # ledger_lines.id
+    company_code = Column(String(10), nullable=False, default="")
+    fiscal_year = Column(String(10), nullable=False, default="")
+    doc_no = Column(String(50), nullable=False)
+    line_item = Column(String(20), nullable=False, default="")
+    posting_date = Column(Date, nullable=True)
+    bill_date = Column(Date, nullable=True)
+    vendor_code = Column(String(50), nullable=True)
+    vendor_name = Column(String(255), nullable=True)
+    section = Column(String(100), nullable=True)
+    # As analysed; NULL when the line is not a correction entry of another document.
+    raw_category = Column(String(30), nullable=True)
+    raw_status = Column(String(20), nullable=True)
+    correction_of = Column(String(50), nullable=True)
+    # As it stands now.
+    category = Column(String(30), nullable=False, default="other")
+    status = Column(String(20), nullable=True)
+    base_amount = Column(Numeric(18, 2), nullable=False, default=0)
+    applicable_amount = Column(Numeric(18, 2), nullable=True)
+    deducted_amount = Column(Numeric(18, 2), nullable=False, default=0)
+    raw_applicable_amount = Column(Numeric(18, 2), nullable=True)
+    raw_deducted_amount = Column(Numeric(18, 2), nullable=False, default=0)
+    # False for a correction entry already counted in its original document's TDS.
+    counted = Column(Boolean, nullable=False, default=True)
+    search_text = Column(Text, nullable=True)
+
+    __table_args__ = (
+        # Report totals and tab counts from the index alone.
+        Index(
+            "ix_report_lines_totals", "posting_date", "company_code", "category", "status", "counted",
+            "section", "base_amount", "applicable_amount", "deducted_amount",
+        ),
+        # One tab's page in report order.
+        Index("ix_report_lines_page", "category", "posting_date", "doc_no", "line_item", "line_id", "company_code"),
+        Index("ix_report_lines_identity", "company_code", "doc_no"),
+        Index("ix_report_lines_vendor", "vendor_code", "vendor_name"),
+        Index("ix_report_lines_correction", "correction_of"),
+    )
+
+
+class StoredTotalsState(Base):
+    """Which companies' stored totals are ready, and which must be rebuilt.
+
+    ``dirty`` is set with the first change of a run and cleared when the totals
+    are rebuilt at its end; a company still dirty when the backend starts (it
+    stopped mid-run) is rebuilt then.
+    """
+    __tablename__ = "stored_totals_state"
+
+    company_code = Column(String(10), primary_key=True)
+    dirty = Column(Boolean, nullable=False, default=True)
+    refreshed_at = Column(DateTime(timezone=True), nullable=True)
 
 
 # ============================================================
@@ -578,6 +732,10 @@ class UploadRow(Base):
     data = Column(Text().with_variant(MEDIUMTEXT(), "mysql"), nullable=False)
 
     __table_args__ = (
-        Index("ix_upload_rows_run_seq", "run_id", "seq"),
+        # Cards, tab counts and page order from the index alone (the rows are wide).
+        Index(
+            "ix_upload_rows_page", "run_id", "seq", "company_code", "posting_date",
+            "status", "tds_deducted", "issue_tab", "report_category",
+        ),
         Index("ix_upload_rows_run_status", "run_id", "status"),
     )

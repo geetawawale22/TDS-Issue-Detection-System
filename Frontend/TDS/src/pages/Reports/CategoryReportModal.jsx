@@ -4,12 +4,11 @@ import DataTable from '@/components/Common/DataTable'
 import SearchInput from '@/components/Common/SearchInput'
 import ExportPeriodDialog from '@/components/Common/ExportPeriodDialog'
 import StatusBadge from '@/components/Common/StatusBadge'
-import { downloadCsv, downloadWorkbook } from '@/utils/csvExport'
+import reportsService, { reportParams } from '@/services/reportsService'
 import { formatCurrency } from '@/utils/utils'
-import {
-  CATEGORY_REPORT_COLUMNS, buildCategoryReport, categoryReportSheets, countsInTotals, deductedAmount, rowStatusLabel,
-} from '@/utils/reportBuilders'
-import { DATE_BASES, periodFileSuffix, rowsInPeriod } from '@/utils/reportPeriod'
+import { CATEGORY_REPORT_COLUMNS, categoryTabs, rowStatusLabel } from '@/utils/reportBuilders'
+import { DATE_BASES, periodFileSuffix } from '@/utils/reportPeriod'
+import { exportReport, exportSource, useDebounced, useReportRows, useServerData } from './reportData'
 
 const STATUS_TONES = { passed: 'success', issue: 'danger', corrected: 'success', insufficient: 'warning', skipped: 'neutral' }
 
@@ -21,24 +20,13 @@ const STATUS_FILTERS = [
   { id: 'review', label: 'Insufficient / Not Validated' },
 ]
 
-function matchesStatus(row, filter) {
-  if (filter === 'all') return true
-  if (filter === 'review') return row.status === 'insufficient' || row.status === 'skipped'
-  return row.status === filter
-}
-
 const PAGE_SIZE = 200
 
-function withSerial(rows) {
-  return rows.map((row, i) => ({ ...row, serial: i + 1 }))
-}
-
-function numericSort(col) {
-  return (r) => {
-    const v = col.excelValue ? col.excelValue(r) : col.value(r)
-    return v == null || v === '' ? null : Number(v)
-  }
-}
+// Columns the server can sort by (SORT_COLUMNS in backend services/category_report.py).
+const SORTABLE = new Set([
+  'category', 'companyCode', 'vendorCode', 'vendorName', 'billDate', 'basicAmount', 'postingDate',
+  'docNo', 'lineItem', 'applicableAmount', 'deductedAmount', 'status',
+])
 
 // On-screen columns = the business workbook's columns (CATEGORY_REPORT_COLUMNS),
 // so the table, CSV and Excel all match.
@@ -48,7 +36,7 @@ const TABLE_COLUMNS = CATEGORY_REPORT_COLUMNS.map((col) => ({
   group: col.group,
   headerClassName: col.numeric ? 'report-col-num' : undefined,
   cellClassName: col.numeric ? 'report-col-num' : col.wide ? 'report-col-wide' : 'report-col',
-  sortValue: col.sortValue ?? (col.numeric ? numericSort(col) : (r) => col.value(r)),
+  sortable: SORTABLE.has(col.id),
   render: col.id === 'status'
     ? (r) => <StatusBadge label={rowStatusLabel(r)} tone={STATUS_TONES[r.status] ?? 'neutral'} />
     : col.id === 'remark'
@@ -63,9 +51,11 @@ const TABLE_COLUMNS = CATEGORY_REPORT_COLUMNS.map((col) => ({
  * TDS Category Report viewer: All + one tab per business category, matching
  * the scenario workbook. The date range applies to the tabs, the table and
  * both downloads: Excel has every tab as its own sheet, CSV has the tab (and
- * search / status filter) on screen.
+ * search / status filter) on screen. Rows come from the server a page at a
+ * time; `scope` is the Reports page's financial year and filters, `summary`
+ * its counts.
  */
-export default function CategoryReportModal({ title, description, report, filenameBase, onClose }) {
+export default function CategoryReportModal({ title, description, scope, summary, filenameBase, onClose }) {
   const [activeTab, setActiveTab] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
   const [search, setSearch] = useState('')
@@ -74,56 +64,51 @@ export default function CategoryReportModal({ title, description, report, filena
   const [dateTo, setDateTo] = useState('')
 
   const hasDateRange = Boolean(dateFrom || dateTo)
-  // Re-built for the date range so tab counts, serial numbers and the
-  // Summary sheet all cover only the chosen period.
-  const viewReport = useMemo(
-    () => (hasDateRange
-      ? buildCategoryReport(rowsInPeriod(report.tabs[0].rows, { mode: 'range', basis: dateField, from: dateFrom, to: dateTo }))
-      : report),
-    [report, hasDateRange, dateField, dateFrom, dateTo],
+  const period = hasDateRange ? { mode: 'range', basis: dateField, from: dateFrom, to: dateTo } : undefined
+  const params = useMemo(
+    () => reportParams({ ...scope, period: hasDateRange ? { mode: 'range', basis: dateField, from: dateFrom, to: dateTo } : undefined }),
+    [scope, hasDateRange, dateField, dateFrom, dateTo],
   )
-
-  const tab = viewReport.tabs.find((t) => t.id === activeTab) ?? viewReport.tabs[0]
+  // Counted for the date range so the tabs cover only the chosen period.
+  const periodSummary = useServerData((p) => reportsService.getSummary('category', p), params, null, hasDateRange)
+  const tabs = categoryTabs(hasDateRange ? periodSummary.data : summary)
+  const tab = tabs.find((t) => t.id === activeTab) ?? tabs[0]
 
   const [exportFormat, setExportFormat] = useState(null) // 'csv' | 'excel' while the period dialog is open
 
-  const matchesSearchAndStatus = useMemo(() => {
-    const term = search.trim().toLowerCase()
-    return (row) => {
-      if (!matchesStatus(row, statusFilter)) return false
-      if (!term) return true
-      return [row.docNo, row.vendor, row.vendorId, row.vendorPan, row.billNo, row.glAccount, row.glDescription, row.txnDescription, row.remark]
-        .some((v) => String(v ?? '').toLowerCase().includes(term))
-    }
-  }, [statusFilter, search])
-
-  const rows = useMemo(() => tab.rows.filter(matchesSearchAndStatus), [tab, matchesSearchAndStatus])
-
-  // Totals for what is on screen (tab + filters), not the whole tab.
-  const totals = useMemo(() => rows.reduce((acc, row) => {
-    if (row.status === 'issue') acc.issues += 1
-    if (row.applicableAmount != null && countsInTotals(row)) acc.difference += Number(row.applicableAmount) - deductedAmount(row)
-    return acc
-  }, { issues: 0, difference: 0 }), [rows])
+  const debouncedSearch = useDebounced(search.trim())
+  const view = useMemo(() => ({ tab: tab.id, status: statusFilter, search: debouncedSearch }), [tab.id, statusFilter, debouncedSearch])
+  const rows = useReportRows('category', params, view, PAGE_SIZE)
+  const total = rows.server.total
 
   const fileTab = tab.id === 'all' ? 'all' : tab.sheet.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 
   // The export dialog chooses the period itself (pre-filled with the range
   // set above), so exports start from the whole report, not the view.
   // CSV: this tab with its search / status filter. Excel: every tab.
-  const exportSourceRows = exportFormat === 'csv'
-    ? (report.tabs.find((t) => t.id === tab.id) ?? report.tabs[0]).rows.filter(matchesSearchAndStatus)
-    : report.tabs[0].rows
-  const exportInitialPeriod = hasDateRange ? { mode: 'range', basis: dateField, from: dateFrom, to: dateTo } : undefined
+  const allTabs = categoryTabs(summary)
+  const allTotal = allTabs[0].count
+  const viewIsFiltered = statusFilter !== 'all' || Boolean(debouncedSearch)
+  const csvCount = useServerData(
+    () => reportsService.count('category', reportParams(scope), view), [scope, view], null,
+    exportFormat === 'csv' && viewIsFiltered && hasDateRange,
+  )
+  const csvTotal = !viewIsFiltered
+    ? (allTabs.find((t) => t.id === tab.id)?.count ?? 0)
+    : hasDateRange ? csvCount.data ?? null : total
 
-  function runExport(period) {
-    const suffix = periodFileSuffix(period)
-    if (exportFormat === 'csv') {
-      downloadCsv(`${filenameBase}-${fileTab}${suffix}.csv`, CATEGORY_REPORT_COLUMNS, withSerial(rowsInPeriod(exportSourceRows, period)))
-    } else {
-      const periodReport = buildCategoryReport(rowsInPeriod(report.tabs[0].rows, period))
-      downloadWorkbook(`${filenameBase}${suffix}.xlsx`, categoryReportSheets(periodReport))
-    }
+  async function runExport(exportPeriod, onProgress) {
+    const suffix = periodFileSuffix(exportPeriod)
+    const csv = exportFormat === 'csv'
+    await exportReport({
+      kind: 'category',
+      scope,
+      period: exportPeriod,
+      format: exportFormat,
+      filename: csv ? `${filenameBase}-${fileTab}${suffix}.csv` : `${filenameBase}${suffix}.xlsx`,
+      view: csv ? view : {},
+      onProgress,
+    })
     setExportFormat(null)
   }
 
@@ -141,7 +126,7 @@ export default function CategoryReportModal({ title, description, report, filena
         </div>
 
         <div className="report-tabs" role="tablist" aria-label="Report categories">
-          {viewReport.tabs.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -151,7 +136,7 @@ export default function CategoryReportModal({ title, description, report, filena
               onClick={() => setActiveTab(t.id)}
             >
               {t.label}
-              <span className="report-tab-count">{t.rows.length.toLocaleString()}</span>
+              <span className="report-tab-count">{t.count.toLocaleString()}</span>
             </button>
           ))}
         </div>
@@ -195,16 +180,17 @@ export default function CategoryReportModal({ title, description, report, filena
               )}
             </div>
             <span className="report-modal-count">
-              {rows.length.toLocaleString()} row{rows.length === 1 ? '' : 's'}
-              {' · '}Open issues {totals.issues.toLocaleString()}
-              {' · '}Short (+) / Excess (−) {formatCurrency(totals.difference)}
+              {rows.loading ? 'Loading… ' : ''}
+              {total.toLocaleString()} row{total === 1 ? '' : 's'}
+              {' · '}Open issues {(rows.totals.issues || 0).toLocaleString()}
+              {' · '}Short (+) / Excess (−) {formatCurrency(rows.totals.difference || 0)}
             </span>
           </div>
           <div className="report-modal-export-actions">
             <button
               className="btn btn-outline btn-sm"
               type="button"
-              disabled={report.tabs[0].rows.length === 0}
+              disabled={allTotal === 0}
               onClick={() => setExportFormat('csv')}
               title="Download this tab (with the search and status filter) for a month or date range"
             >
@@ -213,7 +199,7 @@ export default function CategoryReportModal({ title, description, report, filena
             <button
               className="btn btn-outline btn-sm"
               type="button"
-              disabled={report.tabs[0].rows.length === 0}
+              disabled={allTotal === 0}
               onClick={() => setExportFormat('excel')}
               title="Summary, All and one sheet per category, for a month or date range"
             >
@@ -225,14 +211,15 @@ export default function CategoryReportModal({ title, description, report, filena
         <div className="report-modal-table">
           <DataTable
             columns={TABLE_COLUMNS}
-            data={rows}
+            data={rows.items}
             pageSize={PAGE_SIZE}
-            emptyState={
+            server={rows.server}
+            emptyState={rows.loading ? <div className="data-table-empty">Loading transactions…</div> : (
               <div className="empty-state">
-                <div className="empty-state-title">No transactions in this category</div>
-                <div className="empty-state-desc">Nothing in the current filters falls under {tab.label}.</div>
+                <div className="empty-state-title">{rows.error ? 'Could not load the transactions' : 'No transactions in this category'}</div>
+                <div className="empty-state-desc">{rows.error || `Nothing in the current filters falls under ${tab.label}.`}</div>
               </div>
-            }
+            )}
           />
         </div>
       </div>
@@ -244,9 +231,9 @@ export default function CategoryReportModal({ title, description, report, filena
           note={exportFormat === 'csv'
             ? `${tab.label} tab${search.trim() || statusFilter !== 'all' ? ', search / status filter applied' : ''}`
             : 'Summary, All and one sheet per category'}
-          rows={exportSourceRows}
+          source={exportSource('category', scope, exportFormat === 'csv' ? csvTotal : allTotal, exportFormat === 'csv' ? view : {})}
           recordLabel="transactions"
-          initialPeriod={exportInitialPeriod}
+          initialPeriod={period}
           onCancel={() => setExportFormat(null)}
           onExport={runExport}
         />

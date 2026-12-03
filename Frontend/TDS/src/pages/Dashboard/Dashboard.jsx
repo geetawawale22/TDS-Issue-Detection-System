@@ -15,7 +15,7 @@ import issuesService from '@/services/issuesService'
 import ledgerService from '@/services/ledgerService'
 import {
   resetDashboardFilters, selectDashboardSections, selectDashboardVendorCodeOptions,
-  selectDashboardKpis, selectIsLive, selectUsesTrackedIssues, setTrackedIssues, setDashboardDateFromFilter,
+  selectDashboardKpis, selectIsLive, selectTrackedScope, selectUsesTrackedIssues, setTrackedDashboard, setTrackedOptions, setDashboardDateFromFilter,
   setDashboardDateToFilter, setDashboardMonthFilter, setDashboardSectionFilter,
   setDashboardVendorCodeFilter,
   setDashboardTdsDeductionFilter, selectDashboardTdsDeductionCounts,
@@ -40,15 +40,6 @@ export default function Dashboard() {
   const vendorCodeOptions = useSelector(selectDashboardVendorCodeOptions)
   const trackingRunId = useSelector((s) => s.issues.uploadMeta?.tracking?.runId ?? null)
 
-  // Every issue saved across runs: yesterday's and today's add up, each counted once.
-  // Reloaded after each analysed file (new run).
-  useEffect(() => {
-    let cancelled = false
-    issuesService.getAllTrackedIssues()
-      .then((data) => { if (!cancelled) dispatch(setTrackedIssues(data.items || [])) })
-      .catch(() => { /* keep the latest upload's issues as the fallback */ })
-    return () => { cancelled = true }
-  }, [dispatch, trackingRunId])
   const tdsDeductionCounts = useSelector(selectDashboardTdsDeductionCounts)
   const {
     dashboardDateFromFilter,
@@ -60,6 +51,39 @@ export default function Dashboard() {
     dashboardIssueTypeFilter,
     dashboardTdsDeductionFilter,
   } = useSelector((s) => s.issues)
+  // Every issue saved across runs: yesterday's and today's add up, each counted once.
+  // Added up on the server under the Dashboard filters; reloaded after each analysed file (new run).
+  useEffect(() => {
+    let cancelled = false
+    issuesService.getDashboard({
+      company_code: selectedCompanyCode || '',
+      financial_year: financialYear || '',
+      date_from: dashboardDateFromFilter || undefined,
+      date_to: dashboardDateToFilter || undefined,
+      month: dashboardMonthFilter || '',
+      vendor_code: dashboardVendorCodeFilter !== 'all' ? dashboardVendorCodeFilter : '',
+      vendor_name: dashboardVendorNameFilter !== 'all' ? dashboardVendorNameFilter : '',
+      section: dashboardSectionFilter !== 'all' ? dashboardSectionFilter : '',
+      issue_type: dashboardIssueTypeFilter !== 'all' ? dashboardIssueTypeFilter : '',
+      tds: dashboardTdsDeductionFilter !== 'all' ? dashboardTdsDeductionFilter : '',
+    })
+      .then((data) => { if (!cancelled) dispatch(setTrackedDashboard(data)) })
+      // Show the latest upload's issues rather than numbers of other filters.
+      .catch(() => { if (!cancelled) dispatch(setTrackedDashboard(null)) })
+    return () => { cancelled = true }
+  }, [
+    dispatch, selectedCompanyCode, financialYear, trackingRunId, dashboardDateFromFilter, dashboardDateToFilter,
+    dashboardMonthFilter, dashboardVendorCodeFilter, dashboardVendorNameFilter, dashboardSectionFilter,
+    dashboardIssueTypeFilter, dashboardTdsDeductionFilter,
+  ])
+  const trackedScope = useSelector(selectTrackedScope)
+  useEffect(() => {
+    let cancelled = false
+    issuesService.getDashboardOptions({ companyCode: selectedCompanyCode || '', financialYear: financialYear || '' })
+      .then((data) => { if (!cancelled) dispatch(setTrackedOptions({ ...data, scope: trackedScope })) })
+      .catch(() => { /* the dropdowns stay as they are */ })
+    return () => { cancelled = true }
+  }, [dispatch, trackedScope, selectedCompanyCode, financialYear, trackingRunId])
   // Transactions saved across every run (each SAP line once), under the same
   // company / FY / date / vendor / section filters as the issue counts.
   useEffect(() => {

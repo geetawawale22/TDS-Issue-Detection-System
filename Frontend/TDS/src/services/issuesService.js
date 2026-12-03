@@ -41,9 +41,18 @@ const issuesService = {
     return data
   },
 
-  /** Every saved issue (compact), for Dashboard totals and charts across runs. */
-  async getAllTrackedIssues() {
-    const { data } = await api.get('/tracked-issues/all')
+  /** Dashboard cards and charts over every saved issue, added up on the server under the Dashboard filters. */
+  async getDashboard(params) {
+    const { data } = await api.get('/tracked-issues/dashboard', { params })
+    return data
+  },
+
+  /** Dashboard dropdowns (vendors, sections) and the open issue count, for the selected company / FY. */
+  async getDashboardOptions({ companyCode = '', financialYear = '' } = {}) {
+    const { data } = await api.get('/tracked-issues/dashboard-options', {
+      params: { company_code: companyCode, financial_year: financialYear },
+      skipGlobalLoader: true,
+    })
     return data
   },
 

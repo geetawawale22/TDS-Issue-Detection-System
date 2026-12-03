@@ -1,7 +1,8 @@
 """Document Ledger and GL Ledger over every saved line (all runs / daily feed).
 
 Filtering, counting and paging run in the database, so this stays usable for a
-whole year of daily files. Row shapes match the per-upload ledger so the TDS
+whole year of daily files. Counts and sums come from the stored totals
+(services/ledger_totals.py) whenever the filters allow. Row shapes match the per-upload ledger so the TDS
 Analysis tables render them unchanged. See services/ledger_store.py.
 """
 
@@ -10,17 +11,21 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from datetime import date
+from types import SimpleNamespace
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import and_, case, exists, func, literal, or_
+from sqlalchemy import and_, case, exists, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from core.dependencies import get_current_user, get_user_company_codes
 from db.database import get_db
-from db.models import LedgerGroup, LedgerLine, TrackedIssue, User
+from db.models import LedgerGroup, LedgerLine, LedgerTotal, LedgerVendorTotal, TrackedIssue, User
 from services.issue_tracker import tracked_issue_to_dict
 from services.ledger_store import NO_SECTION, financial_year_range
+from services.ledger_totals import (
+    GL_KEYS, MEASURES, Period, line_measures, month_range, split_period, total_measures, totals_ready,
+)
 
 router = APIRouter(prefix="/ledger", tags=["Ledger (all runs)"])
 
@@ -64,35 +69,68 @@ def _allowed_companies(user: User, db: Session) -> list[str] | None:
     return None if user.role == "admin" else list(get_user_company_codes(user, db))
 
 
-def _line_conditions(filters: _Filters, companies: list[str] | None, include_vendor: bool) -> list[Any]:
-    """Conditions on LedgerLine for the filter bar (company, FY, line attributes, issues)."""
+def _vendor_is(model, names: list[str]):
+    """coalesce(vendor_name, vendor_code) is one of the names, written so an index can be used."""
+    return or_(model.vendor_name.in_(names), and_(model.vendor_name.is_(None), model.vendor_code.in_(names)))
+
+
+def _scope_conditions(model, filters: _Filters, companies: list[str] | None) -> list[Any]:
+    """Company scope on a ledger table."""
     conditions: list[Any] = []
     if companies is not None:
-        conditions.append(LedgerLine.company_code.in_(companies))
+        conditions.append(model.company_code.in_(companies))
     if filters.company_code:
-        conditions.append(LedgerLine.company_code == filters.company_code)
-    if filters.fy_range:
-        conditions.append(LedgerLine.posting_date.between(*filters.fy_range))
-    if filters.date_from:
-        conditions.append(LedgerLine.posting_date >= filters.date_from)
-    if filters.date_to:
-        conditions.append(LedgerLine.posting_date <= filters.date_to)
-    if include_vendor and filters.vendor:
-        conditions.append(func.coalesce(LedgerLine.vendor_name, LedgerLine.vendor_code).in_(filters.vendor))
+        conditions.append(model.company_code == filters.company_code)
+    return conditions
+
+
+def _attribute_conditions(model, filters: _Filters) -> list[Any]:
+    """Section, document type and profit center (held by the lines and by the stored totals)."""
+    conditions: list[Any] = []
     if filters.section:
         options = []
         for value in filters.section:
             if value == NO_SECTION:
-                options.append(LedgerLine.section.is_(None))
+                options.append(model.section.is_(None))
             else:
-                options.append(LedgerLine.section == value)
-                options.append(LedgerLine.section_label.ilike(f"%{value}%"))
+                options.append(model.section == value)
+                options.append(model.section_label.ilike(f"%{value}%"))
         conditions.append(or_(*options))
     if filters.doc_type:
-        conditions.append(func.upper(LedgerLine.doc_type).in_(filters.doc_type))
+        conditions.append(func.upper(model.doc_type).in_(filters.doc_type))
     if filters.profit_center:
-        conditions.append(LedgerLine.profit_center.in_(filters.profit_center))
-    if filters.severity or filters.issue_type or filters.issue_status:
+        conditions.append(model.profit_center.in_(filters.profit_center))
+    return conditions
+
+
+def _period(filters: _Filters) -> Period:
+    fy_start, fy_end = filters.fy_range or (None, None)
+    return split_period([fy_start, filters.date_from], [fy_end, filters.date_to])
+
+
+def _date_conditions(filters: _Filters, column) -> list[Any]:
+    # One range on the date, so the index is read once.
+    period = _period(filters)
+    conditions: list[Any] = []
+    if period.start:
+        conditions.append(column >= period.start)
+    if period.end:
+        conditions.append(column <= period.end)
+    return conditions
+
+
+def _has_issue_filter(filters: _Filters) -> bool:
+    return bool(filters.severity or filters.issue_type or filters.issue_status)
+
+
+def _line_conditions(filters: _Filters, companies: list[str] | None, include_vendor: bool) -> list[Any]:
+    """Conditions on LedgerLine for the filter bar (company, FY, line attributes, issues)."""
+    conditions = _scope_conditions(LedgerLine, filters, companies)
+    conditions += _date_conditions(filters, LedgerLine.posting_date)
+    if include_vendor and filters.vendor:
+        conditions.append(_vendor_is(LedgerLine, filters.vendor))
+    conditions += _attribute_conditions(LedgerLine, filters)
+    if _has_issue_filter(filters):
         issue = [
             TrackedIssue.company_code == LedgerLine.company_code,
             TrackedIssue.fiscal_year == LedgerLine.fiscal_year,
@@ -108,6 +146,49 @@ def _line_conditions(filters: _Filters, companies: list[str] | None, include_ven
             issue.append(TrackedIssue.status == "open")
         conditions.append(exists().where(*issue))
     return conditions
+
+
+def _from_totals(db: Session, filters: _Filters, companies: list[str] | None) -> bool:
+    """Whether the stored totals can answer these filters (else the lines are added up)."""
+    return (
+        not filters.vendor and not filters.search and not _has_issue_filter(filters)
+        and totals_ready(db, companies, filters.company_code)
+    )
+
+
+def _total_conditions(filters: _Filters, companies: list[str] | None, period: Period) -> list[Any]:
+    return [
+        *_scope_conditions(LedgerTotal, filters, companies),
+        *period.month_conditions(LedgerTotal.month),
+        *_attribute_conditions(LedgerTotal, filters),
+    ]
+
+
+def _edge_conditions(filters: _Filters, companies: list[str] | None, period: Period) -> list[Any]:
+    """Lines on the days of months only partly in the date range."""
+    return [
+        *_scope_conditions(LedgerLine, filters, companies),
+        or_(*(LedgerLine.posting_date.between(*edge) for edge in period.edges)),
+        *_attribute_conditions(LedgerLine, filters),
+    ]
+
+
+def _transaction_total(db: Session, filters: _Filters, companies: list[str] | None) -> int:
+    """Lines matching the filter bar."""
+    if not _from_totals(db, filters, companies):
+        return db.query(func.count(LedgerLine.id)).filter(
+            *_line_conditions(filters, companies, include_vendor=True),
+            *([_line_search(filters.search)] if filters.search else []),
+        ).scalar() or 0
+    period = _period(filters)
+    total = 0
+    if period.has_months:
+        total += int(db.query(func.coalesce(func.sum(LedgerTotal.row_count), 0)).filter(
+            *_total_conditions(filters, companies, period),
+        ).scalar() or 0)
+    if period.edges:
+        total += db.query(func.count(LedgerLine.id)).filter(*_edge_conditions(filters, companies, period)).scalar() or 0
+    return total
 
 
 def _line_search(term: str) -> Any:
@@ -128,9 +209,7 @@ def _open_issue_categories(db: Session, lines: list[LedgerLine]) -> dict[tuple[s
         chunk = keys[start:start + 500]
         rows = db.query(TrackedIssue.company_code, TrackedIssue.fiscal_year, TrackedIssue.doc_no, TrackedIssue.category).filter(
             TrackedIssue.status == "open",
-            func.concat(TrackedIssue.company_code, "|", TrackedIssue.fiscal_year, "|", TrackedIssue.doc_no).in_(
-                [f"{c}|{f}|{d}" for c, f, d in chunk]
-            ),
+            tuple_(TrackedIssue.company_code, TrackedIssue.fiscal_year, TrackedIssue.doc_no).in_(chunk),
         )
         for row in rows:
             found[(row.company_code, row.fiscal_year, row.doc_no)].append(row.category)
@@ -184,6 +263,56 @@ def _group_row(group: LedgerGroup, events: list[dict[str, Any]]) -> dict[str, An
     }
 
 
+_GROUP_STATUS = {"balanced": "BALANCED", "issue": "ISSUE", "clearing_only": "CLEARING_ONLY"}
+
+
+def _group_date_conditions(filters: _Filters, line_conditions: list[Any]) -> list[Any]:
+    """Groups with a line in the date range, from the group's first and last posting date.
+
+    Only a group that starts before the range and ends after it has to have its
+    lines looked up: they may all lie outside the range.
+    """
+    period = _period(filters)
+    first, last = LedgerGroup.min_posting_date, LedgerGroup.max_posting_date
+    if period.start and period.end:
+        return [or_(
+            first.between(period.start, period.end),
+            last.between(period.start, period.end),
+            and_(
+                first < period.start, last > period.end,
+                exists().where(LedgerLine.group_key == LedgerGroup.group_key, *line_conditions),
+            ),
+        )]
+    if period.start:
+        return [last >= period.start]
+    if period.end:
+        return [first <= period.end]
+    return []
+
+
+# Search hits kept as a list; more than this and the search runs inside the group query.
+_MAX_SEARCHED_LINES = 20_000
+
+
+def _searched_lines(db: Session, filters: _Filters, companies: list[str] | None, conditions: list[Any]):
+    """(groups of the lines matching the search, number of matching lines if known).
+
+    Searching the text of every line is the slow part, so it is done once and
+    its hits reused for the cards, the page and the transaction count.
+    """
+    search = _line_search(filters.search)
+    hits = (
+        db.query(LedgerLine.group_key, LedgerLine.vendor_name, LedgerLine.vendor_code)
+        .filter(*conditions, search).limit(_MAX_SEARCHED_LINES + 1).all()
+    )
+    if len(hits) > _MAX_SEARCHED_LINES:
+        return select(LedgerLine.group_key).where(*conditions, search), None
+    # The transaction count follows the vendor filter line by line.
+    vendors = set(filters.vendor)
+    total = sum(1 for hit in hits if not vendors or (hit.vendor_name if hit.vendor_name is not None else hit.vendor_code) in vendors)
+    return sorted({hit.group_key for hit in hits}), total
+
+
 @router.get("/groups")
 def ledger_groups(
     status: str = "all",
@@ -196,44 +325,53 @@ def ledger_groups(
     """Document Ledger groups over all saved lines: one page, plus the card counts."""
     companies = _allowed_companies(current_user, db)
     conditions = _line_conditions(filters, companies, include_vendor=False)
+    matches = _scope_conditions(LedgerGroup, filters, companies)
+    if filters.vendor:
+        matches.append(LedgerGroup.vendor_name.in_(filters.vendor))
+    search_total: int | None = None
     if filters.search:
         like = f"%{filters.search}%"
-        group_search = or_(
+        searched_keys, search_total = _searched_lines(db, filters, companies, conditions)
+        # A matching group: by its own header, or by any of its lines in the filters.
+        matches.append(or_(
             LedgerGroup.anchor_doc.ilike(like), LedgerGroup.vendor_name.ilike(like),
             LedgerGroup.vendor_code.ilike(like), LedgerGroup.vendor_pan.ilike(like),
             LedgerGroup.assignment_number.ilike(like), LedgerGroup.clearing_document.ilike(like),
             LedgerGroup.status.ilike(like), LedgerGroup.section.ilike(like),
-        )
-    query = db.query(LedgerGroup)
-    if companies is not None:
-        query = query.filter(LedgerGroup.company_code.in_(companies))
-    if filters.company_code:
-        query = query.filter(LedgerGroup.company_code == filters.company_code)
-    if filters.vendor:
-        query = query.filter(LedgerGroup.vendor_name.in_(filters.vendor))
-    line_match = exists().where(LedgerLine.group_key == LedgerGroup.group_key, *conditions)
-    if filters.search:
-        query = query.filter(or_(group_search, exists().where(
-            LedgerLine.group_key == LedgerGroup.group_key, *conditions, _line_search(filters.search),
-        )))
-    query = query.filter(line_match)
+            LedgerGroup.group_key.in_(searched_keys),
+        ))
+    if _attribute_conditions(LedgerLine, filters) or _has_issue_filter(filters):
+        matches.append(LedgerGroup.group_key.in_(select(LedgerLine.group_key).where(*conditions)))
+    else:
+        matches += _group_date_conditions(filters, conditions)
 
-    counts = dict(query.with_entities(LedgerGroup.status, func.count(LedgerGroup.id)).group_by(LedgerGroup.status).all())
-    open_items = query.filter(or_(LedgerGroup.open_item.is_(True), LedgerGroup.status == "OPEN")).count()
+    # Card counts, and with them the total of the status picked.
+    counts = {"BALANCED": 0, "OPEN": 0, "ISSUE": 0, "CLEARING_ONLY": 0}
+    group_total = open_items = 0
+    for group_status, open_item, count in db.query(
+        LedgerGroup.status, LedgerGroup.open_item, func.count(LedgerGroup.id),
+    ).filter(*matches).group_by(LedgerGroup.status, LedgerGroup.open_item):
+        counts[group_status] = counts.get(group_status, 0) + count
+        group_total += count
+        if open_item or group_status == "OPEN":
+            open_items += count
 
-    if status == "balanced":
-        query = query.filter(LedgerGroup.status == "BALANCED")
-    elif status == "open":
-        query = query.filter(or_(LedgerGroup.open_item.is_(True), LedgerGroup.status == "OPEN"))
-    elif status == "issue":
-        query = query.filter(LedgerGroup.status == "ISSUE")
-    elif status == "clearing_only":
-        query = query.filter(LedgerGroup.status == "CLEARING_ONLY")
-    total = query.count()
-    groups = (
-        query.order_by(case((LedgerGroup.status == "ISSUE", 0), else_=1), LedgerGroup.anchor_doc, LedgerGroup.id)
-        .offset((page - 1) * page_size).limit(page_size).all()
-    )
+    picked = list(matches)
+    total = group_total
+    if status == "open":
+        picked.append(or_(LedgerGroup.open_item.is_(True), LedgerGroup.status == "OPEN"))
+        total = open_items
+    elif status in _GROUP_STATUS:
+        picked.append(LedgerGroup.status == _GROUP_STATUS[status])
+        total = counts.get(_GROUP_STATUS[status], 0)
+    # Ids first (from the index), then only this page's groups.
+    page_ids = [row[0] for row in (
+        db.query(LedgerGroup.id).filter(*picked)
+        .order_by(case((LedgerGroup.status == "ISSUE", 0), else_=1), LedgerGroup.anchor_doc, LedgerGroup.id)
+        .offset((page - 1) * page_size).limit(page_size)
+    )]
+    by_id = {group.id: group for group in db.query(LedgerGroup).filter(LedgerGroup.id.in_(page_ids))} if page_ids else {}
+    groups = [by_id[group_id] for group_id in page_ids if group_id in by_id]
 
     lines_by_group: dict[str, list[LedgerLine]] = defaultdict(list)
     keys = [group.group_key for group in groups]
@@ -246,51 +384,64 @@ def ledger_groups(
         for line in lines:
             lines_by_group[line.group_key].append(_event(line, issues))
 
-    transactions = db.query(func.count(LedgerLine.id)).filter(
-        *_line_conditions(filters, companies, include_vendor=True),
-        *([_line_search(filters.search)] if filters.search else []),
-    ).scalar()
     return {
         "items": [_group_row(group, lines_by_group[group.group_key]) for group in groups],
         "total": total,
         "page": page,
         "pageSize": page_size,
         "counts": {
-            "groups": sum(counts.values()),
-            "balanced": counts.get("BALANCED", 0),
+            "groups": group_total,
+            "balanced": counts["BALANCED"],
             "open": open_items,
-            "issue": counts.get("ISSUE", 0),
-            "clearingOnly": counts.get("CLEARING_ONLY", 0),
-            "transactions": transactions or 0,
+            "issue": counts["ISSUE"],
+            "clearingOnly": counts["CLEARING_ONLY"],
+            "transactions": search_total if search_total is not None else _transaction_total(db, filters, companies),
         },
     }
 
 
-def _gl_columns():
-    base = func.abs(func.coalesce(LedgerLine.base_amount, 0))
-    tds = func.coalesce(LedgerLine.tds_amount, 0)
-    skipped = or_(LedgerLine.rate_check_na.is_(True), and_(tds == 0, LedgerLine.has_open_issue.is_(False)))
-    target = case((LedgerLine.ldc_certificate.isnot(None), LedgerLine.ldc_expected_rate), else_=LedgerLine.sap_rate)
-    off_by = func.abs(base * target / 100 - tds)
-    checked = and_(~skipped, tds > 0, target.isnot(None), base > 0)
-    matched = and_(checked, off_by <= 1)
-    mismatched = and_(~skipped, or_(tds == 0, and_(checked, off_by > 1)))
-    keys = (
-        LedgerLine.company_code, LedgerLine.gl_account, LedgerLine.section_label, LedgerLine.sap_rate,
-        LedgerLine.ldc_certificate, LedgerLine.ldc_rate, LedgerLine.ldc_expected_rate,
-    )
-    aggregates = (
-        func.count(LedgerLine.id).label("row_count"),
-        func.sum(base).label("base_amount"),
-        func.sum(tds).label("tds_amount"),
-        func.sum(case((tds > 0, 1), else_=0)).label("deducted_rows"),
-        func.sum(case((matched, 1), else_=0)).label("matched_rows"),
-        func.sum(case((mismatched, 1), else_=0)).label("mismatched_rows"),
-        func.sum(case((~skipped, base), else_=0)).label("checked_base"),
-        func.sum(case((~skipped, tds), else_=0)).label("checked_tds"),
-        func.sum(case((LedgerLine.has_open_issue.is_(True), 1), else_=0)).label("issue_rows"),
-    )
-    return keys, aggregates
+def _gl_totals(db: Session, filters: _Filters, companies: list[str] | None) -> tuple[list[Any], list[tuple]]:
+    """(GL Ledger sums per key, (key..., profit center) pairs) for the filters."""
+    line_keys = [getattr(LedgerLine, name) for name in GL_KEYS]
+    line_sums = [value.label(name) for name, value in line_measures().items()]
+
+    def from_lines(conditions):
+        return (
+            db.query(*line_keys, *line_sums).filter(*conditions).group_by(*line_keys).all(),
+            db.query(*line_keys, LedgerLine.profit_center).filter(*conditions, LedgerLine.profit_center.isnot(None))
+            .group_by(*line_keys, LedgerLine.profit_center).all(),
+        )
+
+    if not _from_totals(db, filters, companies):
+        conditions = _line_conditions(filters, companies, include_vendor=True)
+        if filters.search:
+            conditions.append(_line_search(filters.search))
+        return from_lines(conditions)
+
+    period = _period(filters)
+    rows: list[Any] = []
+    centers: list[tuple] = []
+    if period.has_months:
+        conditions = _total_conditions(filters, companies, period)
+        total_keys = [getattr(LedgerTotal, name) for name in GL_KEYS]
+        total_sums = [value.label(name) for name, value in total_measures().items()]
+        rows += db.query(*total_keys, *total_sums).filter(*conditions).group_by(*total_keys)
+        centers += db.query(*total_keys, LedgerTotal.profit_center).filter(
+            *conditions, LedgerTotal.profit_center.isnot(None),
+        ).distinct()
+    if period.edges:
+        edge_rows, edge_centers = from_lines(_edge_conditions(filters, companies, period))
+        rows += edge_rows
+        centers += edge_centers
+    if not (period.has_months and period.edges):
+        return rows, centers
+    # The same GL row can be in both parts: add them up.
+    merged: dict[tuple, dict[str, Any]] = {}
+    for row in rows:
+        target = merged.setdefault(tuple(row[:len(GL_KEYS)]), {**dict(zip(GL_KEYS, row)), **dict.fromkeys(MEASURES, 0)})
+        for name in MEASURES:
+            target[name] += getattr(row, name) or 0
+    return [SimpleNamespace(**values) for values in merged.values()], list(dict.fromkeys(tuple(row) for row in centers))
 
 
 def _gl_key(row) -> dict[str, Any]:
@@ -312,16 +463,10 @@ def gl_ledger(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """GL Ledger rows (company + GL + section + SAP rate + LDC) over all saved lines."""
-    companies = _allowed_companies(current_user, db)
-    conditions = _line_conditions(filters, companies, include_vendor=True)
-    if filters.search:
-        conditions.append(_line_search(filters.search))
-    keys, aggregates = _gl_columns()
-    rows = db.query(*keys, *aggregates).filter(*conditions).group_by(*keys).all()
-
+    rows, center_rows = _gl_totals(db, filters, _allowed_companies(current_user, db))
     profit_centers: dict[tuple, list[str]] = defaultdict(list)
-    for row in db.query(*keys, LedgerLine.profit_center).filter(*conditions, LedgerLine.profit_center.isnot(None)).group_by(*keys, LedgerLine.profit_center):
-        profit_centers[tuple(row[:7])].append(row.profit_center)
+    for row in center_rows:
+        profit_centers[tuple(row[:len(GL_KEYS)])].append(row[-1])
 
     items = []
     for row in rows:
@@ -331,7 +476,8 @@ def gl_ledger(
             ldc = {"certificate": key["ldcCertificate"], "exemptionRate": key["ldcRate"], "expectedRate": key["ldcExpectedRate"]}
         checked_base = _num(row.checked_base)
         status = "mismatched" if row.mismatched_rows else "matched" if row.matched_rows else None
-        centers = sorted(profit_centers.get(tuple(row[:7]), []))
+        centers = sorted(profit_centers.get(tuple(getattr(row, name) for name in GL_KEYS), []))
+        row_count = int(row.row_count)
         items.append({
             "id": "GL-" + json.dumps(key, sort_keys=True),
             "glKey": json.dumps(key, sort_keys=True),
@@ -341,13 +487,13 @@ def gl_ledger(
             "section": key["section"],
             "rate": key["rate"],
             "ldc": ldc,
-            "rowCount": row.row_count,
+            "rowCount": row_count,
             "baseAmount": _num(row.base_amount),
             "tdsAmount": _num(row.tds_amount),
             "calculatedRate": (_num(row.checked_tds) / checked_base * 100) if checked_base > 0 else None,
             "rateStatus": status,
             "deductedRows": int(row.deducted_rows or 0),
-            "notDeductedRows": row.row_count - int(row.deducted_rows or 0),
+            "notDeductedRows": row_count - int(row.deducted_rows or 0),
             "issueRows": int(row.issue_rows or 0),
             "profitCenterLabel": (", ".join(centers[:3]) + (f" +{len(centers) - 3}" if len(centers) > 3 else "")) if centers else "—",
             "events": [],
@@ -407,13 +553,12 @@ def gl_ledger_lines(
         })
         events.append(event)
 
-    doc_keys = {f"{line.company_code}|{line.fiscal_year}|{line.doc_no}" for line in lines}
     issues = []
-    doc_list = list(doc_keys)
+    doc_list = sorted({(line.company_code, line.fiscal_year, line.doc_no) for line in lines})
     for start in range(0, len(doc_list), 500):
         rows = db.query(TrackedIssue).filter(
             TrackedIssue.status == "open",
-            func.concat(TrackedIssue.company_code, "|", TrackedIssue.fiscal_year, "|", TrackedIssue.doc_no).in_(doc_list[start:start + 500]),
+            tuple_(TrackedIssue.company_code, TrackedIssue.fiscal_year, TrackedIssue.doc_no).in_(doc_list[start:start + 500]),
         )
         issues.extend(tracked_issue_to_dict(row) for row in rows)
     return {"events": events, "issues": issues, "truncated": truncated}
@@ -432,13 +577,20 @@ def ledger_filter_options(
         company_code=company_code, financial_year=financial_year, vendor=[], section=[], doc_type=[],
         profit_center=[], severity=[], issue_type=[], issue_status=[], date_from=None, date_to=None, search="",
     )
-    conditions = _line_conditions(filters, companies, include_vendor=False)
+    if totals_ready(db, companies, filters.company_code):
+        period = _period(filters)
+        conditions = [*_scope_conditions(LedgerTotal, filters, companies), *period.month_conditions(LedgerTotal.month)]
+        vendor_conditions = [*_scope_conditions(LedgerVendorTotal, filters, companies), *period.month_conditions(LedgerVendorTotal.month)]
+        source, vendor_source = LedgerTotal, LedgerVendorTotal
+    else:
+        conditions = vendor_conditions = _line_conditions(filters, companies, include_vendor=False)
+        source = vendor_source = LedgerLine
 
-    def distinct(column, limit: int = 5000) -> list[str]:
-        rows = db.query(column).filter(*conditions, column.isnot(None)).distinct().limit(limit).all()
+    def distinct(column, where, limit: int = 5000) -> list[str]:
+        rows = db.query(column).filter(*where, column.isnot(None)).distinct().limit(limit).all()
         return sorted(str(row[0]) for row in rows if str(row[0]).strip())
 
-    has_lines = db.query(literal(1)).filter(exists().where(*conditions) if conditions else exists().where(LedgerLine.id.isnot(None))).scalar()
+    has_lines = db.query(source.id).filter(*conditions).first() is not None
     # Issue types of the saved issues in the same scope, so the Issue Type filter
     # has its options when the rows are not in the browser (large SAP pull).
     issue_query = db.query(TrackedIssue.category).filter(TrackedIssue.category.isnot(None))
@@ -452,34 +604,23 @@ def ledger_filter_options(
     issue_categories = sorted({str(row[0]) for row in issue_query.distinct().limit(500) if str(row[0]).strip()})
     return {
         "issueCategories": issue_categories,
-        "hasData": bool(has_lines),
-        "vendors": distinct(func.coalesce(LedgerLine.vendor_name, LedgerLine.vendor_code)),
-        "sections": distinct(LedgerLine.section),
-        "profitCenters": distinct(LedgerLine.profit_center),
-        "docTypes": distinct(func.upper(LedgerLine.doc_type)),
+        "hasData": has_lines,
+        "vendors": distinct(func.coalesce(vendor_source.vendor_name, vendor_source.vendor_code), vendor_conditions),
+        "sections": distinct(source.section, conditions),
+        "profitCenters": distinct(source.profit_center, conditions),
+        "docTypes": distinct(func.upper(source.doc_type), conditions),
     }
 
 
-def _month_range(month: str) -> tuple[date, date] | None:
-    """'2026-07' -> (2026-07-01, 2026-07-31)."""
-    try:
-        year, number = (int(part) for part in month.strip().split("-")[:2])
-        start = date(year, number, 1)
-    except (TypeError, ValueError):
-        return None
-    end = date(year + (number == 12), 1 if number == 12 else number + 1, 1)
-    return start, date.fromordinal(end.toordinal() - 1)
-
-
-def _section_condition(section: str):
+def _section_condition(model, section: str):
     """Issues name a section either way (194C or 393(1)6(i)); lines keep both in section_label."""
     if section in {"—", "-", NO_SECTION}:
-        return LedgerLine.section.is_(None)
+        return model.section.is_(None)
     return or_(
-        LedgerLine.section == section,
-        LedgerLine.section_label == section,
-        LedgerLine.section_label.like(f"{section} / %"),
-        LedgerLine.section_label.like(f"% / {section}"),
+        model.section == section,
+        model.section_label == section,
+        model.section_label.like(f"{section} / %"),
+        model.section_label.like(f"% / {section}"),
     )
 
 
@@ -501,29 +642,50 @@ def transaction_counts(
     Same scope as the Dashboard filters: company, financial year, date range or
     month, vendor and section. Split by whether TDS was deducted on the line.
     """
-    conditions: list[Any] = []
     companies = _allowed_companies(current_user, db)
-    if companies is not None:
-        conditions.append(LedgerLine.company_code.in_(companies))
-    if company_code.strip():
-        conditions.append(LedgerLine.company_code == company_code.strip())
-    for period in (financial_year_range(financial_year), _month_range(month) if month.strip() else None):
-        if period:
-            conditions.append(LedgerLine.posting_date.between(*period))
-    if date_from:
-        conditions.append(LedgerLine.posting_date >= date_from)
-    if date_to:
-        conditions.append(LedgerLine.posting_date <= date_to)
-    if vendor_code.strip():
-        conditions.append(LedgerLine.vendor_code == vendor_code.strip())
-    if vendor_name.strip():
-        conditions.append(func.coalesce(LedgerLine.vendor_name, LedgerLine.vendor_code) == vendor_name.strip())
-    if section.strip():
-        conditions.append(_section_condition(section.strip()))
+    ranges = [r for r in (financial_year_range(financial_year), month_range(month) if month.strip() else None) if r]
+    period = split_period([*(r[0] for r in ranges), date_from], [*(r[1] for r in ranges), date_to])
+    vendor_code, vendor_name, section = vendor_code.strip(), vendor_name.strip(), section.strip()
 
-    total, deducted = db.query(
-        func.count(LedgerLine.id),
-        func.coalesce(func.sum(case((LedgerLine.tds_amount != 0, 1), else_=0)), 0),
-    ).filter(*conditions).one()
-    total, deducted = int(total or 0), int(deducted or 0)
+    def scope(model) -> list[Any]:
+        conditions: list[Any] = []
+        if companies is not None:
+            conditions.append(model.company_code.in_(companies))
+        if company_code.strip():
+            conditions.append(model.company_code == company_code.strip())
+        if model is not LedgerTotal:  # the per-GL totals hold no vendor
+            if vendor_code:
+                conditions.append(model.vendor_code == vendor_code)
+            if vendor_name:
+                conditions.append(_vendor_is(model, [vendor_name]))
+        if section and model is not LedgerVendorTotal:  # the per-vendor totals hold no section
+            conditions.append(_section_condition(model, section))
+        return conditions
+
+    def from_lines(dates: list[Any]) -> tuple[int, int]:
+        row = db.query(
+            func.count(LedgerLine.id),
+            func.coalesce(func.sum(case((LedgerLine.tds_amount != 0, 1), else_=0)), 0),
+        ).filter(*scope(LedgerLine), *dates).one()
+        return int(row[0] or 0), int(row[1] or 0)
+
+    has_vendor = bool(vendor_code or vendor_name)
+    if (has_vendor and section) or not totals_ready(db, companies, company_code.strip()):
+        dates = []
+        if period.start:
+            dates.append(LedgerLine.posting_date >= period.start)
+        if period.end:
+            dates.append(LedgerLine.posting_date <= period.end)
+        total, deducted = from_lines(dates)
+    else:
+        total = deducted = 0
+        source = LedgerVendorTotal if has_vendor else LedgerTotal
+        if period.has_months:
+            row = db.query(
+                func.coalesce(func.sum(source.row_count), 0), func.coalesce(func.sum(source.deducted_rows), 0),
+            ).filter(*scope(source), *period.month_conditions(source.month)).one()
+            total, deducted = int(row[0] or 0), int(row[1] or 0)
+        if period.edges:
+            edge_total, edge_deducted = from_lines([or_(*(LedgerLine.posting_date.between(*edge) for edge in period.edges))])
+            total, deducted = total + edge_total, deducted + edge_deducted
     return {"transactions": total, "tdsDeducted": deducted, "tdsNotDeducted": total - deducted}

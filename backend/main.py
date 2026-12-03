@@ -1,3 +1,6 @@
+import threading
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -13,7 +16,18 @@ from api import reports
 from api import sap_data
 from api import upload_rows
 
-app = FastAPI(title="TDS Issue Detection System")
+from services.ledger_totals import rebuild_pending
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # First start after an update, or after a run was cut off: work out the
+    # stored totals that are missing. In the background, so login is not held up.
+    threading.Thread(target=rebuild_pending, name="stored-totals", daemon=True).start()
+    yield
+
+
+app = FastAPI(title="TDS Issue Detection System", lifespan=lifespan)
 
 # Upload results run to tens of MB of repetitive JSON; gzip cuts the download
 # roughly tenfold and the browser decompresses it transparently. Level 5

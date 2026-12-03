@@ -269,6 +269,33 @@ Do not manually delete migration files unless the developer confirms.
 
 ---
 
+## 8a. Performance Settings for Large Data (client laptop)
+
+MySQL keeps only 128 MB of data in memory by default, which is too little for lakhs of SAP lines. Raise it once:
+
+1. Open `my.ini` as Administrator. On Windows it is usually `C:\ProgramData\MySQL\MySQL Server 8.0\my.ini`.
+2. Under `[mysqld]` set (change the line if it is already there):
+
+```ini
+# About 25% of the laptop's RAM: 2G on 8 GB, 4G on 16 GB, 8G on 32 GB.
+innodb_buffer_pool_size=4G
+```
+
+3. Restart the MySQL service (Services → MySQL80 → Restart), then check:
+
+```sql
+SELECT @@innodb_buffer_pool_size / 1024 / 1024 AS buffer_mb;
+```
+
+### Updating to the version with stored totals (migration `f4c8e1a7b2d9`)
+
+1. Back up the database and stop the backend. Do this when no SAP analysis is running.
+2. Pull the code and run `alembic upgrade head`. It adds indexes, which can take several minutes on lakhs of lines. If it is interrupted, run it again: it only does what is missing.
+3. Start the backend. The first start works out the stored totals in the background (about 12 minutes for 8 lakh lines with 2 GB of MySQL memory; longer with the default 128 MB). The app can be used meanwhile: pages that use the totals are slower, and Reports says it is still preparing, until this is done. `logs\backend.log` shows a line for each company when it is ready.
+4. Until then, do not start a SAP analysis.
+
+---
+
 ## 9. Start Backend Server
 
 On Windows, run `backend\start_backend.bat` (normal use: no auto-reload, restarts itself if it stops, logs to `backend\logs\backend.log`) or `backend\start_backend_dev.bat` (development: auto-reloads on code changes). Start it from a Command Prompt or by double-clicking, not from the VS Code terminal.

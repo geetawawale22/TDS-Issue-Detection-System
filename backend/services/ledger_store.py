@@ -33,8 +33,10 @@ from sqlalchemy import Numeric, and_, exists, func, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from db.bulk import insert_rows
-from db.models import LedgerGroup, LedgerLine, TrackedIssue
+from db.models import LedgerGroup, LedgerLine, StoredTotalsState, TrackedIssue
 from services.issue_tracker import fiscal_year_for
+from services.ledger_totals import mark_dirty, month_number, rebuild_after_correction, rebuild_and_commit
+from services.report_lines import REPORT_ROWS_LOCK, backfill_report_lines, refresh_report_state, replace_report_lines
 
 _CHUNK = 500
 NO_SECTION = "No Section"
@@ -190,7 +192,7 @@ def save_run_lines(
 
     ``reports`` maps id(txn) to the line's report row (TDS Category Report).
     ``refresh=False`` (one batch of a large pull) leaves the company-wide issue
-    flags to one refresh_issue_state call after the last batch.
+    flags and the stored totals to one refresh_issue_state call after the last batch.
     """
     # Entries of each SAP line in this run, by withholding type/code (a repeated
     # identical row keeps the last one, as before).
@@ -204,6 +206,9 @@ def save_run_lines(
         line["report_category"] = (str(report.get("reportCategory") or "")[:30] or None) if report else None
         incoming[_line_key(line)][(line["withholding_tax_type"], line["withholding_tax_code"])] = line
 
+    # Their stored totals are out of step with the lines until the run ends.
+    stale = mark_dirty(db, {key[0] for key in incoming})
+
     identity = (LedgerLine.company_code, LedgerLine.fiscal_year, LedgerLine.doc_no, LedgerLine.line_item)
     existing: dict[LineKey, list[Any]] = defaultdict(list)
     for chunk in _chunks(list(incoming)):
@@ -211,6 +216,9 @@ def save_run_lines(
         rows = db.query(*LedgerLine.__table__.columns).filter(tuple_(*identity).in_(chunk))
         for row in rows:
             existing[(row.company_code, row.fiscal_year, row.doc_no, row.line_item)].append(row)
+
+    months = {_month(line["posting_date"]) for entries in incoming.values() for line in entries.values()}
+    months |= {_month(row.posting_date) for rows in existing.values() for row in rows}
 
     affected: set[str] = set()
     inserts, updates, removed = [], [], []
@@ -273,17 +281,36 @@ def save_run_lines(
     if inserts:
         insert_rows(db, LedgerLine, inserts)
     db.flush()
-
     all_lines = [line for entries in incoming.values() for line in entries.values()]
     affected |= _infer_clearing(db, all_lines)
     companies = sorted({key[0] for key in incoming})
-    if refresh:
-        _refresh_issue_flags(db, companies)
     _rebuild_groups(db, affected)
+    with REPORT_ROWS_LOCK:  # until committed, so the fill of older lines sees them
+        replace_report_lines(
+            db,
+            [*((line["id"], line) for line in updates), *_inserted_ids(db, inserts)],
+            removed=removed,
+        )
+        db.commit()
     if refresh:
-        _refresh_group_issues(db, companies)
-    db.commit()
+        refresh_issue_state(db, companies, None if stale else months)
     return {"linesSaved": saved, "newLines": len(inserts), "groupsTouched": len(affected)}
+
+
+def _inserted_ids(db: Session, inserts: list[dict[str, Any]]) -> list[tuple[int, dict[str, Any]]]:
+    """(id, line) of lines just inserted (a bulk insert does not return their ids)."""
+    by_key = {(*_line_key(line), line["withholding_tax_type"], line["withholding_tax_code"]): line for line in inserts}
+    identity = (LedgerLine.company_code, LedgerLine.fiscal_year, LedgerLine.doc_no, LedgerLine.line_item)
+    found = []
+    for chunk in _chunks(sorted({key[:4] for key in by_key})):
+        rows = db.query(LedgerLine.id, *identity, LedgerLine.withholding_tax_type, LedgerLine.withholding_tax_code).filter(
+            tuple_(*identity).in_(chunk)
+        )
+        for row in rows:
+            line = by_key.get(tuple(row)[1:])
+            if line is not None:
+                found.append((row.id, line))
+    return found
 
 
 def _infer_clearing(db: Session, lines: list[dict[str, Any]]) -> set[str]:
@@ -331,26 +358,39 @@ def _infer_clearing(db: Session, lines: list[dict[str, Any]]) -> set[str]:
     return affected
 
 
-def _open_issue_exists():
-    return exists().where(
-        TrackedIssue.status == "open",
+def _refresh_issue_flags(db: Session, companies: list[str]) -> set[int | None]:
+    """has_open_issue on each line follows tracked_issues (written only where it changed).
+
+    Returns the posting months of the lines it changed.
+    """
+    if not companies:
+        return set()
+    on_document = and_(
         TrackedIssue.company_code == LedgerLine.company_code,
         TrackedIssue.fiscal_year == LedgerLine.fiscal_year,
         TrackedIssue.doc_no == LedgerLine.doc_no,
+        TrackedIssue.status == "open",
     )
+    in_scope = LedgerLine.company_code.in_(companies)
+    newly_open = (
+        db.query(LedgerLine.id, LedgerLine.posting_date).join(TrackedIssue, on_document)
+        .filter(in_scope, LedgerLine.has_open_issue.is_(False)).distinct().all()
+    )
+    no_longer_open = (
+        db.query(LedgerLine.id, LedgerLine.posting_date)
+        .filter(in_scope, LedgerLine.has_open_issue.is_(True), ~exists().where(on_document)).all()
+    )
+    for flag, rows in ((True, newly_open), (False, no_longer_open)):
+        for chunk in _chunks([row.id for row in rows]):
+            db.execute(
+                update(LedgerLine).where(LedgerLine.id.in_(chunk)).values(has_open_issue=flag)
+                .execution_options(synchronize_session=False)
+            )
+    return {_month(row.posting_date) for row in (*newly_open, *no_longer_open)}
 
 
-def _refresh_issue_flags(db: Session, companies: list[str]) -> None:
-    """has_open_issue on each line follows tracked_issues (written only where it changed)."""
-    if not companies:
-        return
-    flag = _open_issue_exists()
-    db.execute(
-        update(LedgerLine)
-        .where(LedgerLine.company_code.in_(companies), LedgerLine.has_open_issue != flag)
-        .values(has_open_issue=flag)
-        .execution_options(synchronize_session=False)
-    )
+def _month(day: date | None) -> int | None:
+    return month_number(day) if day else None
 
 
 def _status(issue_count: int, open_item: bool, net_amount: float, clearing_only: bool = False) -> str:
@@ -467,10 +507,15 @@ def _rebuild_groups(db: Session, group_keys: set[str]) -> None:
     db.flush()
 
 
-def _refresh_group_issues(db: Session, companies: list[str]) -> None:
-    """Issue count (distinct open issues on the group's documents) and status for every group."""
+def _refresh_group_issues(db: Session, companies: list[str], group_keys: list[str] | None = None) -> None:
+    """Issue count (distinct open issues on the group's documents) and status for every group (or these)."""
     if not companies:
         return
+    line_scope = [LedgerLine.company_code.in_(companies)]
+    group_scope = [LedgerGroup.company_code.in_(companies)]
+    if group_keys is not None:
+        line_scope.append(LedgerLine.group_key.in_(group_keys))
+        group_scope.append(LedgerGroup.group_key.in_(group_keys))
     issue_counts = dict(
         db.query(LedgerLine.group_key, func.count(func.distinct(TrackedIssue.id)))
         .join(TrackedIssue, and_(
@@ -479,30 +524,79 @@ def _refresh_group_issues(db: Session, companies: list[str]) -> None:
             TrackedIssue.fiscal_year == LedgerLine.fiscal_year,
             TrackedIssue.doc_no == LedgerLine.doc_no,
         ))
-        .filter(LedgerLine.company_code.in_(companies))
+        .filter(*line_scope)
         .group_by(LedgerLine.group_key)
         .all()
     )
-    changes = []
+    # Groups with the same new count and status go out in one UPDATE.
+    changes: dict[tuple[int, str], list[int]] = defaultdict(list)
     groups = db.query(
         LedgerGroup.id, LedgerGroup.group_key, LedgerGroup.issue_count, LedgerGroup.status,
         LedgerGroup.open_item, LedgerGroup.net_amount, LedgerGroup.group_type, LedgerGroup.linked_count,
-    ).filter(LedgerGroup.company_code.in_(companies))
+    ).filter(*group_scope)
     for group in groups:
         count = issue_counts.get(group.group_key, 0)
         clearing_only = group.group_type == "CLEARING" and not group.linked_count
         status = _status(count, group.open_item, float(group.net_amount or 0), clearing_only)
         if count != group.issue_count or status != group.status:
-            changes.append({"id": group.id, "issue_count": count, "status": status})
-    if changes:
-        db.bulk_update_mappings(LedgerGroup, changes)
+            changes[(count, status)].append(group.id)
+    for (count, status), ids in changes.items():
+        for chunk in _chunks(ids):
+            db.execute(
+                update(LedgerGroup).where(LedgerGroup.id.in_(chunk)).values(issue_count=count, status=status)
+                .execution_options(synchronize_session=False)
+            )
 
 
-def refresh_issue_state(db: Session, companies: list[str]) -> None:
-    """After issues change outside an upload (e.g. a manual resolve)."""
-    _refresh_issue_flags(db, companies)
+def refresh_issue_state(db: Session, companies: list[str], months: set[int | None] | None = None) -> None:
+    """After a run: issue flags, group statuses, report rows and stored totals of the companies.
+
+    ``months``: the posting months the run's lines are in, so a small file only
+    adds up those (and the months whose issue flags changed) again; None = all.
+    """
+    companies = sorted(set(companies))
+    if not companies:
+        return
+    changed_months = _refresh_issue_flags(db, companies)
     _refresh_group_issues(db, companies)
     db.commit()
+    backfill_report_lines(db, _not_backfilled(db, companies))
+    refresh_report_state(db, companies)
+    db.commit()
+    rebuild_and_commit(db, companies, None if months is None else months | changed_months, ready=True)
+
+
+def _not_backfilled(db: Session, companies: list[str]) -> list[str]:
+    """Companies with lines saved before report_lines existed (their totals were never built)."""
+    built = {
+        row[0] for row in db.query(StoredTotalsState.company_code)
+        .filter(StoredTotalsState.company_code.in_(companies), StoredTotalsState.refreshed_at.isnot(None))
+    }
+    return [company for company in companies if company not in built]
+
+
+def refresh_document_state(db: Session, company: str, fiscal_year: str, doc_no: str) -> None:
+    """The same for one document whose issue a user resolved or reopened.
+
+    A company's lines run into lakhs; going through them all made one manual
+    correction take as long as the end of a run.
+    """
+    document = (LedgerLine.company_code == company, LedgerLine.fiscal_year == fiscal_year, LedgerLine.doc_no == doc_no)
+    lines = db.query(LedgerLine.id, LedgerLine.group_key, LedgerLine.posting_date).filter(*document).all()
+    has_open_issue = db.query(TrackedIssue.id).filter(
+        TrackedIssue.status == "open", TrackedIssue.company_code == company,
+        TrackedIssue.fiscal_year == fiscal_year, TrackedIssue.doc_no == doc_no,
+    ).first() is not None
+    if lines:
+        db.query(LedgerLine).filter(LedgerLine.id.in_([line.id for line in lines])).update(
+            {LedgerLine.has_open_issue: has_open_issue}, synchronize_session=False,
+        )
+        _refresh_group_issues(db, [company], sorted({line.group_key for line in lines}))
+    refresh_report_state(db, [company], docs=[(company, doc_no)])
+    db.commit()
+    # A company whose totals were never built gets them in full at the next run / start.
+    if lines and not _not_backfilled(db, [company]):
+        rebuild_after_correction(db, company, {_month(line.posting_date) for line in lines})
 
 
 def financial_year_range(label: str | None) -> tuple[date, date] | None:

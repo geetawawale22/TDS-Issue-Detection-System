@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import date
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, or_
+from sqlalchemy import and_, case, extract, func, or_
 from sqlalchemy.orm import Session
 
 from core.dependencies import get_current_user, get_user_company_codes
 from db.database import get_db
 from db.models import RuleRun, TrackedIssue, User
 from services.issue_tracker import manual_resolve, tracked_issue_to_dict
-from services.ledger_store import NO_SECTION, financial_year_range, refresh_issue_state
+from services.ledger_store import NO_SECTION, financial_year_range, refresh_document_state
+from services.ledger_totals import month_range
 
 
 router = APIRouter(prefix="/tracked-issues", tags=["Issue History"])
@@ -179,7 +181,13 @@ def list_tracked_issues(
         query = query.filter(TrackedIssue.resolution_type == resolution_type.strip().upper())
     total = query.count()
     order = _desc_nulls_last(TrackedIssue.resolved_at) if status == "resolved" else (TrackedIssue.last_seen_at.desc(),)
-    rows = query.order_by(*order, TrackedIssue.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
+    # Ids first: the rows are wide, and only this page's are needed.
+    ids = [row[0] for row in (
+        query.with_entities(TrackedIssue.id).order_by(*order, TrackedIssue.id.desc())
+        .offset((page - 1) * page_size).limit(page_size)
+    )]
+    found = {row.id: row for row in db.query(TrackedIssue).filter(TrackedIssue.id.in_(ids))} if ids else {}
+    rows = [found[issue_id] for issue_id in ids if issue_id in found]
     return {
         "items": [tracked_issue_to_dict(row) for row in rows],
         "total": total,
@@ -239,99 +247,161 @@ def tracked_issue_summary(
 ) -> dict[str, Any]:
     """Issue book across every run: each issue once, however many files raised it."""
     base = bar.apply(_in_selection(_scoped(db.query(TrackedIssue), current_user, db), company_code, financial_year))
-    open_rows = base.filter(TrackedIssue.status == "open")
-    open_count, open_impact = open_rows.with_entities(
-        func.count(TrackedIssue.id), func.coalesce(func.sum(TrackedIssue.tax_impact), 0),
-    ).one()
-    partly = open_rows.filter(TrackedIssue.remaining_shortfall.isnot(None)).count()
-    resolved = base.filter(TrackedIssue.status == "resolved").count()
     latest = db.query(RuleRun).order_by(RuleRun.id.desc()).first()
-    severity_counts = dict(
-        open_rows.with_entities(TrackedIssue.severity, func.count(TrackedIssue.id))
-        .group_by(TrackedIssue.severity).all()
-    )
-    deducted = open_rows.filter(_tds_deducted()).count()
-    by_category = dict(
-        open_rows.with_entities(TrackedIssue.report_category, func.count(TrackedIssue.id))
-        .group_by(TrackedIssue.report_category).all()
-    )
+    # One pass over the issues instead of one per card.
+    is_open = TrackedIssue.status == "open"
+    open_count = partly = deducted = new_in_latest = resolved = 0
+    open_impact = 0.0
+    severity_counts: dict[str | None, int] = defaultdict(int)
+    by_category: dict[str | None, int] = defaultdict(int)
+    new_in_run = case((TrackedIssue.first_seen_run_id == (latest.id if latest else -1), 1), else_=0)
+    for status, severity, category, count, impact, partly_count, deducted_count, new_count in base.with_entities(
+        TrackedIssue.status, TrackedIssue.severity, TrackedIssue.report_category,
+        func.count(TrackedIssue.id),
+        func.sum(case((is_open, func.coalesce(TrackedIssue.tax_impact, 0)), else_=0)),
+        func.sum(case((TrackedIssue.remaining_shortfall.isnot(None), 1), else_=0)),
+        func.sum(case((_tds_deducted(), 1), else_=0)),
+        func.sum(new_in_run),
+    ).group_by(TrackedIssue.status, TrackedIssue.severity, TrackedIssue.report_category):
+        if status == "resolved":
+            resolved += count
+        if status != "open":
+            continue
+        open_count += count
+        open_impact += float(impact or 0)
+        partly += int(partly_count or 0)
+        deducted += int(deducted_count or 0)
+        new_in_latest += int(new_count or 0)
+        severity_counts[severity] += count
+        by_category[category] += count
     by_tab = {tab: sum(by_category.get(category, 0) for category in categories) for tab, categories in ISSUE_TABS.items()}
     by_tab["other"] = open_count - sum(by_tab.values())
     return {
         "open": open_count,
-        "openTaxImpact": float(open_impact or 0),
+        "openTaxImpact": round(open_impact, 2),
         "partlyCorrected": partly,
         "openTdsDeducted": deducted,
         "openTdsNotDeducted": open_count - deducted,
         "openHigh": severity_counts.get("high", 0),
         "openMedium": severity_counts.get("medium", 0),
         "openLow": severity_counts.get("low", 0),
-        "openNewInLatestRun": open_rows.filter(TrackedIssue.first_seen_run_id == latest.id).count() if latest else 0,
+        "openNewInLatestRun": new_in_latest,
         "resolved": resolved,
         "openByIssueTab": by_tab,
         "latestRun": _run_dict(latest) if latest else None,
     }
 
 
-_DASHBOARD_LIMIT = 200_000
+def _dashboard_scope(user: User, db: Session, company_code: str, financial_year: str) -> list[Any]:
+    """Issues the Dashboard counts: the header's company / FY (an issue without a date is always kept)."""
+    conditions: list[Any] = []
+    if user.role != "admin":
+        conditions.append(TrackedIssue.company_code.in_(get_user_company_codes(user, db)))
+    if company_code.strip():
+        conditions.append(TrackedIssue.company_code == company_code.strip())
+    period = financial_year_range(financial_year)
+    if period:
+        conditions.append(or_(TrackedIssue.posting_date.is_(None), TrackedIssue.posting_date.between(*period)))
+    return conditions
 
 
-@router.get("/all")
-def all_tracked_issues(
+_UNKNOWN_VENDOR = "Unknown vendor"
+_TOP_VENDORS = 6
+
+
+def _vendor_label():
+    return func.coalesce(
+        func.nullif(TrackedIssue.vendor_name, ""), func.nullif(TrackedIssue.vendor_code, ""), _UNKNOWN_VENDOR,
+    )
+
+
+@router.get("/dashboard-options")
+def dashboard_options(
+    company_code: str = "",
+    financial_year: str = "",
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Every saved issue in a compact form, for the Dashboard's totals and charts.
+    """Dashboard filter dropdowns and the open issue count of the header badge."""
+    scope = _dashboard_scope(current_user, db, company_code, financial_year)
+    names: dict[str, set[str]] = defaultdict(set)
+    for code, name in db.query(TrackedIssue.vendor_code, _vendor_label()).filter(
+        *scope, TrackedIssue.vendor_code.isnot(None), TrackedIssue.vendor_code != "",
+    ).distinct():
+        names[code].add(name)
+    sections = db.query(TrackedIssue.section).filter(
+        *scope, TrackedIssue.section.isnot(None), TrackedIssue.section != "",
+    ).distinct()
+    return {
+        "vendors": [{"vendorCode": code, "supplierNames": sorted(names[code])} for code in sorted(names)],
+        "sections": sorted(row[0] for row in sections),
+        "open": db.query(func.count(TrackedIssue.id)).filter(*scope, TrackedIssue.status != "resolved").scalar() or 0,
+    }
 
-    Each issue appears once however many runs raised it, so yesterday's and
-    today's issues add up without double counting.
+
+@router.get("/dashboard")
+def dashboard(
+    company_code: str = "",
+    financial_year: str = "",
+    date_from: date | None = None,
+    date_to: date | None = None,
+    month: str = "",
+    vendor_code: str = "",
+    vendor_name: str = "",
+    section: str = "",
+    issue_type: str = "",
+    tds: Literal["", "deducted", "not_deducted"] = "",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Dashboard cards and charts over every saved issue (each once, however many runs raised it).
+
+    ``cells`` are issue counts by posting month, section, issue type, severity
+    and status; every card and chart adds up the same cells. The browser used to
+    load every issue instead (over 100 MB at 2.5 lakh issues).
     """
-    columns = (
-        TrackedIssue.id, TrackedIssue.issue_key, TrackedIssue.company_code, TrackedIssue.fiscal_year,
-        TrackedIssue.doc_no, TrackedIssue.line_item, TrackedIssue.doc_type, TrackedIssue.category,
-        TrackedIssue.issue_type, TrackedIssue.severity, TrackedIssue.status, TrackedIssue.resolution_type,
-        TrackedIssue.vendor_name, TrackedIssue.vendor_code, TrackedIssue.vendor_pan, TrackedIssue.section,
-        TrackedIssue.posting_date, TrackedIssue.base_amount, TrackedIssue.tds_amount, TrackedIssue.tax_impact,
-        TrackedIssue.remaining_shortfall, TrackedIssue.first_seen_at, TrackedIssue.resolved_at,
-        TrackedIssue.profit_center,
-    )
-    rows = (
-        _scoped(db.query(*columns), current_user, db)
-        .order_by(*_desc_nulls_last(TrackedIssue.posting_date), TrackedIssue.id.desc())
-        .limit(_DASHBOARD_LIMIT + 1)
-        .all()
-    )
+    conditions = _dashboard_scope(current_user, db, company_code, financial_year)
+    month_days = month_range(month) if month.strip() else None
+    if month_days:
+        conditions.append(TrackedIssue.posting_date.between(*month_days))
+    if date_from:
+        conditions.append(TrackedIssue.posting_date >= date_from)
+    if date_to:
+        conditions.append(TrackedIssue.posting_date <= date_to)
+    if vendor_code.strip():
+        conditions.append(TrackedIssue.vendor_code == vendor_code.strip())
+    if vendor_name.strip():
+        conditions.append(_vendor_label() == vendor_name.strip())
+    if section.strip():
+        conditions.append(TrackedIssue.section == section.strip())
+    if issue_type.strip():
+        conditions.append(or_(TrackedIssue.category == issue_type.strip(), TrackedIssue.issue_type == issue_type.strip()))
+    if tds:
+        conditions.append(_tds_deducted() if tds == "deducted" else ~_tds_deducted())
 
-    def number(value):
-        return float(value) if value is not None else None
+    year, month_of_year = extract("year", TrackedIssue.posting_date), extract("month", TrackedIssue.posting_date)
+    partly = case((and_(TrackedIssue.status == "open", TrackedIssue.remaining_shortfall.isnot(None)), 1), else_=0)
+    keys = (TrackedIssue.section, TrackedIssue.category, TrackedIssue.severity, TrackedIssue.status)
+    cells = [{
+        "month": f"{int(y):04d}-{int(m):02d}" if y is not None else None,
+        "section": cell_section,
+        "category": category,
+        "severity": severity,
+        "status": status,
+        "count": count,
+        "partlyCorrected": int(partly_count or 0),
+    } for y, m, cell_section, category, severity, status, count, partly_count in db.query(
+        year, month_of_year, *keys, func.count(TrackedIssue.id), func.sum(partly),
+    ).filter(*conditions).group_by(year, month_of_year, *keys)]
 
-    items = [{
-        "id": f"T{row.id}",
-        "issueKey": row.issue_key,
-        "companyCode": row.company_code or None,
-        "fiscalYear": row.fiscal_year or None,
-        "docNo": row.doc_no,
-        "lineItem": row.line_item or None,
-        "docType": row.doc_type,
-        "category": row.category,
-        "issueType": row.issue_type,
-        "severity": row.severity,
-        "status": row.status,
-        "resolutionType": row.resolution_type,
-        "partlyCorrected": row.status == "open" and row.remaining_shortfall is not None,
-        "vendor": row.vendor_name or row.vendor_code or "Unknown vendor",
-        "vendorId": row.vendor_code,
-        "vendorPan": row.vendor_pan,
-        "section": row.section,
-        "profitCenter": row.profit_center,
-        "date": row.posting_date.isoformat() if row.posting_date else None,
-        "baseAmount": number(row.base_amount),
-        "tdsAmount": number(row.tds_amount),
-        "taxImpact": number(row.tax_impact),
-        "firstSeenAt": row.first_seen_at.isoformat() if row.first_seen_at else None,
-        "resolvedAt": row.resolved_at.isoformat() if row.resolved_at else None,
-    } for row in rows[:_DASHBOARD_LIMIT]]
-    return {"items": items, "truncated": len(rows) > _DASHBOARD_LIMIT}
+    # Grouped by the saved names (an index holds them); names that show alike are added up here.
+    vendors: dict[str, int] = defaultdict(int)
+    for name, code, count in db.query(
+        TrackedIssue.vendor_name, TrackedIssue.vendor_code, func.count(TrackedIssue.id),
+    ).filter(*conditions).group_by(TrackedIssue.vendor_name, TrackedIssue.vendor_code):
+        vendors[name or code or _UNKNOWN_VENDOR] += count
+    top = sorted(vendors.items(), key=lambda item: (-item[1], item[0]))[:_TOP_VENDORS]
+    return {"cells": cells, "topVendors": [{"vendor": name, "count": count} for name, count in top]}
 
 
 class ManualResolveRequest(BaseModel):
@@ -351,7 +421,7 @@ def resolve_tracked_issue(
     if row is None:
         raise HTTPException(status_code=404, detail="Issue not found in the issue history.")
     row = manual_resolve(db, body.issueKey, current_user.id, body.note, body.correctionDocs)
-    refresh_issue_state(db, [row.company_code])
+    refresh_document_state(db, row.company_code, row.fiscal_year, row.doc_no)
     return tracked_issue_to_dict(row)
 
 

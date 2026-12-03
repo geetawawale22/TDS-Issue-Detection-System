@@ -351,13 +351,18 @@ def apply_resolutions(rows: list[dict[str, Any]]) -> None:
         original = _doc(row.get("correctionOf"))
         if (str(row.get("companyCode") or ""), original) not in resolved:
             continue
-        row.update({
-            "resolvedFrom": row.get("reportCategory"),
-            "reportCategory": RESOLVED,
-            "reportCountedOn": original,
-            "linkedDoc": original,
-            "remark": (
-                f"Correction entry for document {original}; its TDS is included in that document's "
-                f"TDS deducted, so it is not counted again in the totals."
-            ),
-        })
+        file_correction_entry(row, original)
+
+
+def file_correction_entry(row: dict[str, Any], original: str) -> None:
+    """File a correction entry under its resolved original's Resolved Issues row."""
+    row.update({
+        "resolvedFrom": row.get("reportCategory"),
+        "reportCategory": RESOLVED,
+        "reportCountedOn": original,
+        "linkedDoc": original,
+        "remark": (
+            f"Correction entry for document {original}; its TDS is included in that document's "
+            f"TDS deducted, so it is not counted again in the totals."
+        ),
+    })

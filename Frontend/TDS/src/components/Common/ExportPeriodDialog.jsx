@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { X, Download, FileSpreadsheet, FileText, CalendarDays } from 'lucide-react'
 import {
   DATE_BASES, monthLabel, monthRange, monthsIn, rowsInPeriod,
@@ -16,17 +16,50 @@ const MODES = [
   { id: 'all', label: 'All dates' },
 ]
 
+// Above this the browser cannot build the workbook (every row is on two sheets).
+export const MAX_EXCEL_ROWS = 100_000
+
 /**
  * Asked before every report export: which month or date range to export.
  * `rows` are the report's source rows (they give the months on offer and
  * the "N records" preview); `onExport(period)` does the download.
+ *
+ * A report whose rows are on the server gives `source` instead of `rows`:
+ * { total, months(basis) -> [{ month, count }], count(period) }. Its
+ * `onExport(period, onProgress)` then loads the rows, and the dialog shows
+ * how far it has come until the promise settles.
  */
 export default function ExportPeriodDialog({
-  format, reportName, rows, initialPeriod, recordLabel = 'records', note, onCancel, onExport,
+  format, reportName, rows, source, initialPeriod, recordLabel = 'records', note, onCancel, onExport,
 }) {
   const [mode, setMode] = useState(initialPeriod?.mode ?? 'month')
   const [basis, setBasis] = useState(initialPeriod?.basis ?? 'postingDate')
-  const months = useMemo(() => monthsIn(rows, basis), [rows, basis])
+  const sourceRef = useRef(source)
+  sourceRef.current = source
+  const onServer = Boolean(source)
+  const [serverMonths, setServerMonths] = useState(null) // null while loading
+  const [rangeCount, setRangeCount] = useState(null)
+  const [error, setError] = useState('')
+  const [exported, setExported] = useState(null) // rows loaded so far while an export runs
+  const cancelledRef = useRef(false)
+  useEffect(() => {
+    cancelledRef.current = false
+    return () => { cancelledRef.current = true }
+  }, [])
+  useEffect(() => {
+    if (!onServer) return undefined
+    let cancelled = false
+    setServerMonths(null)
+    sourceRef.current.months(basis)
+      .then((list) => { if (!cancelled) setServerMonths(list) })
+      .catch((err) => { if (!cancelled) { setServerMonths([]); setError(err.message) } })
+    return () => { cancelled = true }
+  }, [onServer, basis])
+  const monthCounts = useMemo(() => new Map((serverMonths || []).map((m) => [m.month, m.count])), [serverMonths])
+  const months = useMemo(
+    () => (onServer ? [...monthCounts.keys()] : monthsIn(rows, basis)),
+    [onServer, monthCounts, rows, basis],
+  )
   const [month, setMonth] = useState(
     initialPeriod?.mode === 'month' && initialPeriod.from ? initialPeriod.from.slice(0, 7) : '',
   )
@@ -51,11 +84,53 @@ export default function ExportPeriodDialog({
   }, [mode, basis, month, from, to])
 
   const rangeInvalid = mode === 'range' && from && to && from > to
-  const count = period && !rangeInvalid ? rowsInPeriod(rows, period).length : 0
+  useEffect(() => {
+    if (!onServer || mode !== 'range' || !period || rangeInvalid) return undefined
+    let cancelled = false
+    setRangeCount(null)
+    const timer = setTimeout(() => {
+      sourceRef.current.count(period)
+        .then((total) => { if (!cancelled) setRangeCount(total) })
+        .catch((err) => { if (!cancelled) setError(err.message) })
+    }, 300)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [onServer, mode, period, rangeInvalid])
+
+  let count = 0 // null while the server is counting
+  if (period && !rangeInvalid) {
+    if (!onServer) count = rowsInPeriod(rows, period).length
+    else if (mode === 'month') count = serverMonths ? monthCounts.get(month) || 0 : null
+    else if (mode === 'range') count = rangeCount
+    else count = source.total
+  } else if (onServer && mode === 'month' && !serverMonths) count = null
+  const tooManyForExcel = onServer && format === 'excel' && count > MAX_EXCEL_ROWS
+  const exporting = exported != null
+
+  async function startExport() {
+    if (!onServer) {
+      onExport(period)
+      return
+    }
+    setError('')
+    setExported(0)
+    try {
+      await onExport(period, (done) => {
+        if (cancelledRef.current) throw new Error('Export cancelled.')
+        setExported(done)
+      })
+    } catch (err) {
+      if (cancelledRef.current) return
+      setError(err.message || 'The export failed.')
+      setExported(null)
+    }
+  }
   const { label: formatLabel, icon: FormatIcon } = FORMATS[format] ?? FORMATS.csv
 
-  let hint = `${count.toLocaleString()} ${recordLabel} in this period.`
-  if (mode === 'month' && months.length === 0) hint = 'No dated rows to export.'
+  let hint = count == null ? 'Counting…' : `${count.toLocaleString()} ${recordLabel} in this period.`
+  if (error) hint = error
+  else if (exporting) hint = `Preparing the file… ${exported.toLocaleString()} of ${(count || 0).toLocaleString()} ${recordLabel}`
+  else if (tooManyForExcel) hint = `${count.toLocaleString()} ${recordLabel} are too many for one Excel file (limit ${MAX_EXCEL_ROWS.toLocaleString()}). Choose a shorter period, or export CSV.`
+  else if (mode === 'month' && months.length === 0 && count != null) hint = 'No dated rows to export.'
   else if (mode === 'range' && !from && !to) hint = 'Choose a from date, a to date, or both.'
   else if (rangeInvalid) hint = 'The from date is after the to date.'
 
@@ -129,7 +204,7 @@ export default function ExportPeriodDialog({
             </div>
           )}
 
-          <p className={`export-period-hint ${count === 0 ? 'is-empty' : ''}`}>{hint}</p>
+          <p className={`export-period-hint ${count === 0 || tooManyForExcel || error ? 'is-empty' : ''}`}>{hint}</p>
         </div>
 
         <div className="export-period-actions">
@@ -137,10 +212,10 @@ export default function ExportPeriodDialog({
           <button
             className="btn btn-primary btn-sm"
             type="button"
-            disabled={!period || rangeInvalid || count === 0}
-            onClick={() => onExport(period)}
+            disabled={!period || rangeInvalid || !count || tooManyForExcel || exporting}
+            onClick={startExport}
           >
-            <FormatIcon size={12} />Export {formatLabel}
+            <FormatIcon size={12} />{exporting ? 'Exporting…' : `Export ${formatLabel}`}
           </button>
         </div>
       </div>

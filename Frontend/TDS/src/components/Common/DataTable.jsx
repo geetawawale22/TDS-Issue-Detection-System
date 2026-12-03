@@ -22,13 +22,25 @@ export default function DataTable({
   stateKey,
   // Optional (row) => className, e.g. to highlight rows that need attention.
   rowClassName,
+  // Rows paged by the server: `data` is the page on show and
+  // { total, page, onPageChange, sortKey, sortDir, onSort } come from the
+  // caller. Only columns with `sortable` can then be sorted.
+  server = null,
 }) {
   const didMountRef = useRef(false)
-  const [page, setPageState] = useState(() => stateKey ? pageByStateKey[stateKey] ?? 1 : 1)
-  const [sortKey, setSortKey] = useState(null)
-  const [sortDir, setSortDir] = useState('asc')
+  const [ownPage, setPageState] = useState(() => stateKey ? pageByStateKey[stateKey] ?? 1 : 1)
+  const [ownSortKey, setSortKey] = useState(null)
+  const [ownSortDir, setSortDir] = useState('asc')
+  const page = server ? server.page : ownPage
+  const sortKey = server ? server.sortKey : ownSortKey
+  const sortDir = server ? server.sortDir : ownSortDir
+  const canSort = (col) => Boolean(col.key) && (!server || Boolean(col.sortable))
 
   function setPage(nextPage) {
+    if (server) {
+      server.onPageChange(typeof nextPage === 'function' ? nextPage(page) : nextPage)
+      return
+    }
     setPageState((prev) => {
       const value = typeof nextPage === 'function' ? nextPage(prev) : nextPage
       if (stateKey) pageByStateKey[stateKey] = value
@@ -37,7 +49,7 @@ export default function DataTable({
   }
 
   const sorted = useMemo(() => {
-    if (!sortKey) return data
+    if (server || !sortKey) return data
     const sortColumn = columns.find((col) => col.key === sortKey)
     const valueForSort = (row) => sortColumn?.sortValue ? sortColumn.sortValue(row) : row[sortKey]
     return [...data].sort((a, b) => {
@@ -48,9 +60,10 @@ export default function DataTable({
       const cmp = String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: 'base' })
       return sortDir === 'asc' ? cmp : -cmp
     })
-  }, [columns, data, sortKey, sortDir])
+  }, [columns, data, sortKey, sortDir, server])
 
-  const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize))
+  const totalRows = server ? server.total : sorted.length
+  const totalPages = Math.max(1, Math.ceil(totalRows / pageSize))
   const currentPage = Math.min(page, totalPages)
 
   // Reset to page 1 when the dataset / filters change
@@ -59,10 +72,10 @@ export default function DataTable({
       didMountRef.current = true
       return
     }
-    setPage(1)
+    if (!server) setPage(1)
   }, [data])
 
-  const pageData = sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+  const pageData = server ? data : sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 
   // Columns sharing a `group` get one merged header cell above them (e.g.
   // "TDS Applicable" over Section / Rate / Amount). Off unless a column sets it.
@@ -79,6 +92,10 @@ export default function DataTable({
 
   function handleSort(key) {
     if (!key) return
+    if (server) {
+      server.onSort(key, sortKey === key && sortDir === 'asc' ? 'desc' : 'asc')
+      return
+    }
     if (sortKey === key) setSortDir((d) => d === 'asc' ? 'desc' : 'asc')
     else { setSortKey(key); setSortDir('asc') }
   }
@@ -155,8 +172,8 @@ export default function DataTable({
               {columns.map((col) => (
                 <th
                   key={col.key || col.header}
-                  onClick={() => col.key && handleSort(col.key)}
-                  style={{ cursor: col.key ? 'pointer' : 'default' }}
+                  onClick={() => canSort(col) && handleSort(col.key)}
+                  style={{ cursor: canSort(col) ? 'pointer' : 'default' }}
                   className={col.headerClassName}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -227,7 +244,7 @@ export default function DataTable({
       {totalPages > 1 && (
         <div className="table-pagination">
           <span className="table-pagination-info">
-            {sorted.length === 0 ? 'No results' : `Showing ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, sorted.length)} of ${sorted.length}`}
+            {totalRows === 0 ? 'No results' : `Showing ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, totalRows)} of ${totalRows}`}
           </span>
           <div className="table-pagination-controls">{renderPageButtons()}</div>
         </div>

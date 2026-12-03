@@ -11,15 +11,11 @@ import MultiSelectFilter from '@/components/Common/MultiSelectFilter'
 import CategoryReportModal from './CategoryReportModal'
 import IssueStatusReportModal from './IssueStatusReportModal'
 import { selectFyScopedIssues, selectIsLive } from '@/redux/slices/issuesSlice'
-import reportsService from '@/services/reportsService'
-import { downloadCsv, downloadExcel, downloadPdf, downloadWorkbook } from '@/utils/csvExport'
-import {
-  buildVendorMonthlyReport, buildPanLevelReport,
-  buildCategoryReport, categoryReportSheets, CATEGORY_REPORT_COLUMNS,
-} from '@/utils/reportBuilders'
-import {
-  ISSUE_STATUS_COLUMNS, buildIssueStatusReport, issueStatusSheets, prepareIssueStatusRows,
-} from '@/utils/issueStatusReport'
+import reportsService, { reportParams } from '@/services/reportsService'
+import { downloadCsv, downloadExcel, downloadPdf } from '@/utils/csvExport'
+import { buildVendorMonthlyReport, buildPanLevelReport, categoryTabs } from '@/utils/reportBuilders'
+import { issueStatusTabs } from '@/utils/issueStatusReport'
+import { exportReport as exportSavedReport, exportSource, useServerData } from './reportData'
 import { filterIncludes } from '@/utils/multiFilter'
 import { formatCurrency, formatDate } from '@/utils/utils'
 import { periodFileSuffix, rowsInPeriod } from '@/utils/reportPeriod'
@@ -71,23 +67,12 @@ function periodOf(rows) {
     if (!min || key < min) min = key
     if (!max || key > max) max = key
   }
-  if (!min) return null
-  return min === max ? formatDate(min) : `${formatDate(min)} to ${formatDate(max)}`
+  return dateSpan(min, max)
 }
 
-// Saved-data report rows from the server (every run), all companies the user
-// may see in the header's FY; the page's Company filter narrows them.
-function useSavedReport(load, financialYear, trackingRunId) {
-  const [state, setState] = useState({ rows: [], linesWithoutReport: 0, loading: true, error: '' })
-  useEffect(() => {
-    let cancelled = false
-    setState((prev) => ({ ...prev, loading: true, error: '' }))
-    load({ companyCode: '', financialYear })
-      .then((data) => { if (!cancelled) setState({ rows: data.rows || [], linesWithoutReport: data.linesWithoutReport || 0, loading: false, error: '' }) })
-      .catch((err) => { if (!cancelled) setState({ rows: [], linesWithoutReport: 0, loading: false, error: err.message || 'Could not load the saved data' }) })
-    return () => { cancelled = true }
-  }, [load, financialYear, trackingRunId])
-  return state
+function dateSpan(min, max) {
+  if (!min) return null
+  return min === max ? formatDate(min) : `${formatDate(min)} to ${formatDate(max)}`
 }
 
 export default function Reports() {
@@ -112,40 +97,43 @@ export default function Reports() {
     setFilters((prev) => ({ ...prev, companyCodes: selectedCompanyCode ? [selectedCompanyCode] : 'all' }))
   }, [selectedCompanyCode])
 
-  const savedCategory = useSavedReport(reportsService.getCategoryRows, financialYear, trackingRunId)
-  const savedIssues = useSavedReport(reportsService.getIssueStatusRows, financialYear, trackingRunId)
-  const issueStatusRows = useMemo(() => prepareIssueStatusRows(savedIssues.rows), [savedIssues.rows])
+  // Saved data (every run): counts and totals from the server under the page's
+  // filters; the viewers and exports load rows a page at a time.
+  const scope = useMemo(() => ({ financialYear, filters }), [financialYear, filters])
+  const scopeParams = useMemo(() => reportParams(scope), [scope])
+  const savedCategory = useServerData((p) => reportsService.getSummary('category', p), scopeParams, trackingRunId)
+  const savedIssues = useServerData((p) => reportsService.getSummary('issue-status', p), scopeParams, trackingRunId)
+  const optionParams = useMemo(
+    () => ({ financial_year: financialYear, company: scopeParams.company }), [financialYear, scopeParams],
+  )
+  const savedOptions = useServerData(reportsService.getOptions, optionParams, trackingRunId).data
 
   const companyOptions = useMemo(() => {
     const codes = new Set((availableCompanyCodes || []).filter(Boolean))
-    for (const row of [...savedCategory.rows, ...savedIssues.rows, ...allIssues]) {
-      if (row.companyCode) codes.add(String(row.companyCode))
-    }
+    for (const code of savedOptions?.companies || []) codes.add(String(code))
+    for (const row of allIssues) if (row.companyCode) codes.add(String(row.companyCode))
     return [...codes].sort().map((code) => [code, code])
-  }, [availableCompanyCodes, savedCategory.rows, savedIssues.rows, allIssues])
+  }, [availableCompanyCodes, savedOptions, allIssues])
 
   const vendorOptions = useMemo(() => {
-    const byCode = new Map()
-    for (const row of [...savedCategory.rows, ...savedIssues.rows, ...allIssues]) {
+    const byCode = new Map(savedOptions?.vendors || [])
+    for (const row of allIssues) {
       if (!filterIncludes(filters.companyCodes, String(row.companyCode || ''))) continue
       if (row.vendorId && row.vendorId !== '—' && !byCode.has(row.vendorId)) byCode.set(row.vendorId, row.vendor)
     }
     return [...byCode.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-  }, [savedCategory.rows, savedIssues.rows, allIssues, filters.companyCodes])
+  }, [savedOptions, allIssues, filters.companyCodes])
 
   const sectionOptions = useMemo(() => (
-    [...new Set([...savedCategory.rows, ...savedIssues.rows, ...allIssues].map((r) => r.section).filter((s) => s && s !== '—'))].sort()
-  ), [savedCategory.rows, savedIssues.rows, allIssues])
+    [...new Set([...(savedOptions?.sections || []), ...allIssues.map((r) => r.section)].filter((s) => s && s !== '—'))].sort()
+  ), [savedOptions, allIssues])
 
   const hasFilters = Object.keys(EMPTY_FILTERS).some((key) => filters[key] !== EMPTY_FILTERS[key])
   const setFilter = (key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value }))
 
   const issues = useMemo(() => allIssues.filter((r) => matchesFilters(r, filters)), [allIssues, filters])
-  const categoryRows = useMemo(() => savedCategory.rows.filter((r) => matchesFilters(r, filters)), [savedCategory.rows, filters])
-  const statusRows = useMemo(() => issueStatusRows.filter((r) => matchesFilters(r, filters)), [issueStatusRows, filters])
-
-  const categoryReport = useMemo(() => buildCategoryReport(categoryRows), [categoryRows])
-  const issueStatusReport = useMemo(() => buildIssueStatusReport(statusRows), [statusRows])
+  const categoryTabList = useMemo(() => categoryTabs(savedCategory.data), [savedCategory.data])
+  const statusTabList = useMemo(() => issueStatusTabs(savedIssues.data), [savedIssues.data])
 
   // File names say which companies and FY the report covers.
   const scopeSuffix = useMemo(() => {
@@ -159,9 +147,9 @@ export default function Reports() {
     const period = !isLive
       ? 'Awaiting SAP upload'
       : dataPeriod || (fileName ? `SAP - ${fileName}` : 'Latest SAP upload')
-    const savedPeriod = (saved, rows, none) => (saved.loading
+    const savedPeriod = (saved, none) => (saved.loading
       ? 'Loading saved data…'
-      : `${periodOf(rows) || none} · all runs`)
+      : `${dateSpan(saved.data?.dateFrom, saved.data?.dateTo) || none} · all runs`)
 
     return [
       {
@@ -171,11 +159,11 @@ export default function Reports() {
         type: 'Exception',
         icon: LayoutList,
         description: 'Every saved transaction (all runs, selected FY) by business category - Properly Deducted, Not Applicable, Short, Excess, LDC, Not Deducted, 100% / Partial TDS on Advance - with TDS applicable vs deducted.',
-        period: savedPeriod(savedCategory, categoryRows, 'No saved lines'),
+        period: savedPeriod(savedCategory, 'No saved lines'),
         filenameBase: `tds-category-report${scopeSuffix}`,
-        rows: categoryReport.tabs[0].rows,
-        columns: CATEGORY_REPORT_COLUMNS,
-        linesWithoutReport: savedCategory.linesWithoutReport,
+        rowCount: categoryTabList[0].count,
+        preparing: Boolean(savedCategory.data?.preparing),
+        linesWithoutReport: savedCategory.data?.linesWithoutReport || 0,
         loadError: savedCategory.error,
       },
       {
@@ -185,10 +173,9 @@ export default function Reports() {
         type: 'Status',
         icon: ClipboardCheck,
         description: 'Every saved issue (all runs, each once) - open, partly corrected or resolved - with its age from the posting date, how it was resolved, the correction documents and the tax still pending. Summaries by age, category and vendor.',
-        period: savedPeriod(savedIssues, statusRows, 'No saved issues'),
+        period: savedPeriod(savedIssues, 'No saved issues'),
         filenameBase: `tds-issue-status${scopeSuffix}`,
-        rows: issueStatusReport.tabs[0].rows,
-        columns: ISSUE_STATUS_COLUMNS,
+        rowCount: statusTabList[0].count,
         loadError: savedIssues.error,
       },
       {
@@ -208,7 +195,7 @@ export default function Reports() {
         period, filenameBase: `${fileBase}-pan-level`, ...buildPanLevelReport(issues),
       },
     ]
-  }, [issues, categoryRows, categoryReport, savedCategory, statusRows, issueStatusReport, savedIssues, scopeSuffix, isLive, fileName])
+  }, [issues, savedCategory, categoryTabList, savedIssues, statusTabList, scopeSuffix, isLive, fileName])
 
   const filtered = reportDefs.filter((r) =>
     r.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -219,28 +206,17 @@ export default function Reports() {
   const exportReport = exportRequest ? reportDefs.find((r) => r.id === exportRequest.reportId) ?? null : null
 
   // Every export asks for a month or date range first (ExportPeriodDialog);
-  // the report is then rebuilt from the source rows in that period only.
-  function exportSourceRows(report) {
-    if (report.kind === 'category') return categoryRows
-    if (report.kind === 'issue-status') return statusRows
-    return issues
-  }
-
-  function runExport(period) {
+  // the report is then built from the rows in that period only.
+  async function runExport(period, onProgress) {
     const { format } = exportRequest
     const report = exportReport
-    const source = rowsInPeriod(exportSourceRows(report), period)
     const base = `${report.filenameBase}${periodFileSuffix(period)}`
-    if (report.kind === 'category') {
-      const periodReport = buildCategoryReport(source)
-      if (format === 'excel') downloadWorkbook(`${base}.xlsx`, categoryReportSheets(periodReport))
-      else downloadCsv(`${base}.csv`, CATEGORY_REPORT_COLUMNS, periodReport.tabs[0].rows)
-    } else if (report.kind === 'issue-status') {
-      const periodReport = buildIssueStatusReport(source)
-      if (format === 'excel') downloadWorkbook(`${base}.xlsx`, issueStatusSheets(periodReport))
-      else downloadCsv(`${base}.csv`, ISSUE_STATUS_COLUMNS, periodReport.tabs[0].rows)
+    if (SAVED_REPORT_KINDS.has(report.kind)) {
+      await exportSavedReport({
+        kind: report.kind, scope, period, format, filename: `${base}.${format === 'excel' ? 'xlsx' : 'csv'}`, onProgress,
+      })
     } else {
-      const { columns, rows } = ISSUE_REPORT_BUILDERS[report.id](source)
+      const { columns, rows } = ISSUE_REPORT_BUILDERS[report.id](rowsInPeriod(issues, period))
       if (format === 'csv') downloadCsv(`${base}.csv`, columns, rows)
       else if (format === 'excel') downloadExcel(`${base}.xlsx`, columns, rows)
       else downloadPdf(`${base}.pdf`, report.name, columns, rows)
@@ -344,7 +320,8 @@ export default function Reports() {
             const isCategory = report.kind === 'category'
             const isIssueStatus = report.kind === 'issue-status'
             const isSaved = SAVED_REPORT_KINDS.has(report.kind)
-            const noRows = report.rows.length === 0
+            const rowCount = report.rowCount ?? report.rows.length
+            const noRows = rowCount === 0
             return (
               <div key={report.id} className={`report-card ${isCategory ? 'report-card--featured' : ''}`}>
                 <div className="report-card-header">
@@ -358,35 +335,40 @@ export default function Reports() {
                 <h3 className="report-name">{report.name}</h3>
                 <p className="report-desc">{report.description}</p>
                 {isSaved && report.loadError && <p className="report-notice">{report.loadError}</p>}
+                {isCategory && report.preparing && (
+                  <p className="report-notice">
+                    Saved lines are being prepared for this report (once after an update). Counts may be incomplete for a few minutes.
+                  </p>
+                )}
                 {isCategory && report.linesWithoutReport > 0 && (
                   <p className="report-notice">
                     {report.linesWithoutReport.toLocaleString()} saved SAP line{report.linesWithoutReport === 1 ? ' was' : 's were'} analysed before this report used saved data and {report.linesWithoutReport === 1 ? 'is' : 'are'} not included. Analyse {report.linesWithoutReport === 1 ? 'its' : 'their'} file again on TDS Analysis to add {report.linesWithoutReport === 1 ? 'it' : 'them'}.
                   </p>
                 )}
-                {isCategory && categoryReport.tabs[0].rows.length > 0 && (
+                {isCategory && rowCount > 0 && (
                   <div className="report-category-chips">
-                    {categoryReport.tabs.slice(1).filter((t) => t.rows.length > 0).map((t) => (
+                    {categoryTabList.slice(1).filter((t) => t.count > 0).map((t) => (
                       <span key={t.id} className="report-category-chip">
-                        {t.label} <strong>{t.rows.length.toLocaleString()}</strong>
+                        {t.label} <strong>{t.count.toLocaleString()}</strong>
                       </span>
                     ))}
                   </div>
                 )}
-                {isIssueStatus && issueStatusReport.tabs[0].rows.length > 0 && (
+                {isIssueStatus && rowCount > 0 && (
                   <div className="report-category-chips">
-                    {issueStatusReport.tabs.slice(1).map((t) => (
+                    {statusTabList.slice(1).map((t) => (
                       <span key={t.id} className="report-category-chip">
-                        {t.label} <strong>{t.rows.length.toLocaleString()}</strong>
+                        {t.label} <strong>{t.count.toLocaleString()}</strong>
                       </span>
                     ))}
                     <span className="report-category-chip">
-                      Pending tax <strong>{formatCurrency(issueStatusReport.totals.pendingImpact)}</strong>
+                      Pending tax <strong>{formatCurrency(savedIssues.data?.totals?.pendingImpact || 0)}</strong>
                     </span>
                   </div>
                 )}
                 <div className="report-meta">
                   <span>{report.period}</span>
-                  <span className="font-mono">{report.rows.length.toLocaleString()} rows</span>
+                  <span className="font-mono">{rowCount.toLocaleString()} rows</span>
                 </div>
                 <div className="report-actions">
                   <button
@@ -435,7 +417,8 @@ export default function Reports() {
         <CategoryReportModal
           title={openReport.name}
           description={`${openReport.period} · ${scopeText}${hasFilters ? ' · report filters applied' : ''}`}
-          report={categoryReport}
+          scope={scope}
+          summary={savedCategory.data}
           filenameBase={openReport.filenameBase}
           onClose={() => setOpenReportId(null)}
         />
@@ -444,7 +427,8 @@ export default function Reports() {
         <IssueStatusReportModal
           title={openReport.name}
           description={`${openReport.period} · ${scopeText}${hasFilters ? ' · report filters applied' : ''} · age counted from the posting date`}
-          report={issueStatusReport}
+          scope={scope}
+          summary={savedIssues.data}
           filenameBase={openReport.filenameBase}
           onClose={() => setOpenReportId(null)}
         />
@@ -469,7 +453,8 @@ export default function Reports() {
             : exportReport.kind === 'issue-status' && exportRequest.format === 'excel'
               ? 'Summaries by age, category and vendor, then one sheet per status'
               : undefined}
-          rows={exportSourceRows(exportReport)}
+          rows={issues}
+          source={SAVED_REPORT_KINDS.has(exportReport.kind) ? exportSource(exportReport.kind, scope, exportReport.rowCount) : undefined}
           recordLabel={exportReport.kind === 'category' ? 'transactions' : 'issues'}
           onCancel={() => setExportRequest(null)}
           onExport={runExport}

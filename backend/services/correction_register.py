@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from db.models import CorrectionEntry, CorrectionGroup, TrackedIssue, User
 from services.issue_tracker import manual_resolve
-from services.ledger_store import refresh_issue_state
+from services.ledger_store import refresh_document_state
 
 
 METHODS = ("DIFFERENCE_ONLY", "FULL_REVERSAL")
@@ -307,7 +307,7 @@ def create_group(
         } for entry in group.entries]
         note = f"{group.group_code}: {group.remarks}" if group.remarks else f"Matched SAP rows ({group.group_code})."
         manual_resolve(db, tracked_issue.issue_key, user.id, note, docs)  # commits
-        refresh_issue_state(db, [tracked_issue.company_code])
+        refresh_document_state(db, tracked_issue.company_code, tracked_issue.fiscal_year, tracked_issue.doc_no)
     else:
         db.commit()
     db.refresh(group)
@@ -335,6 +335,13 @@ def _reopen_tracked_issue(db: Session, group: CorrectionGroup) -> bool:
     return True
 
 
+def _refresh_issue_document(db: Session, group: CorrectionGroup) -> None:
+    """Ledger, totals and report rows of the document whose issue this group reopened."""
+    row = db.query(TrackedIssue).filter(TrackedIssue.issue_key == group.issue_key).first()
+    if row is not None:
+        refresh_document_state(db, row.company_code, row.fiscal_year, row.doc_no)
+
+
 def _set_status(group: CorrectionGroup, user: User, status: str, note: str | None) -> None:
     group.status = status
     group.status_changed_by = user.id
@@ -357,7 +364,7 @@ def undo_group(db: Session, user: User, group: CorrectionGroup, reason: str | No
     reopened = _reopen_tracked_issue(db, group)
     db.commit()
     if reopened:
-        refresh_issue_state(db, [group.company_code])
+        _refresh_issue_document(db, group)
     db.refresh(group)
     return reopened
 
@@ -381,7 +388,7 @@ def review_group(db: Session, user: User, group: CorrectionGroup, approve: bool,
     reopened = _reopen_tracked_issue(db, group)
     db.commit()
     if reopened:
-        refresh_issue_state(db, [group.company_code])
+        _refresh_issue_document(db, group)
     db.refresh(group)
     return reopened
 

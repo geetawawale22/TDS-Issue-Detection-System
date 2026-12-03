@@ -315,6 +315,13 @@ export function buildCategoryReport(validationRows) {
   return { hasCategories, tabs, summaryRows }
 }
 
+/** Tabs with their counts ("All" first) from GET /reports/category/summary; same totals as buildCategoryReport. */
+export function categoryTabs(summary) {
+  const byId = new Map((summary?.categories || []).map((c) => [c.id, c]))
+  const tabs = REPORT_CATEGORIES.map((c) => ({ ...c, count: byId.get(c.id)?.count || 0, summary: byId.get(c.id) || {} }))
+  return [{ id: 'all', label: 'All', sheet: 'All', count: tabs.reduce((sum, tab) => sum + tab.count, 0) }, ...tabs]
+}
+
 /** Sheets for the category workbook: Summary, All, then one per category. */
 export function categoryReportSheets(report) {
   return [

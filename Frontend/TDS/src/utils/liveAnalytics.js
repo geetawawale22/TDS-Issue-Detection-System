@@ -20,14 +20,35 @@ const SECTION_THRESHOLDS = {
   '195': 0,
 }
 
+// A row is one issue, or one Dashboard cell standing for `cellCount` issues
+// (GET /tracked-issues/dashboard adds them up on the server).
+function issueWeight(item) {
+  return item.cellCount ?? 1
+}
+
+function sumWeights(items, matches = () => true) {
+  let total = 0
+  for (const item of items) if (matches(item)) total += issueWeight(item)
+  return total
+}
+
 export function countBy(items, keyFn) {
   const map = new Map()
   for (const item of items) {
     const key = keyFn(item)
     if (!key) continue
-    map.set(key, (map.get(key) || 0) + 1)
+    map.set(key, (map.get(key) || 0) + issueWeight(item))
   }
   return map
+}
+
+/** Chart rows for vendors already counted: [[name, issues]]. */
+export function topVendorRows(entries) {
+  return entries.map(([name, issuesCount]) => ({
+    vendor: String(name),
+    name: String(name).split(' ').slice(0, 2).join(' '),
+    issues: issuesCount,
+  }))
 }
 
 export function deriveIssuesBySection(issues) {
@@ -46,12 +67,7 @@ export function deriveIssuesByType(issues) {
 
 export function deriveTopVendors(issues, limit = 6) {
   const map = countBy(issues, (i) => i.vendor || i.vendorId)
-  return [...map.entries()]
-    .map(([name, issuesCount]) => ({
-      vendor: String(name),
-      name: String(name).split(' ').slice(0, 2).join(' '),
-      issues: issuesCount,
-    }))
+  return topVendorRows([...map.entries()])
     .sort((a, b) => b.issues - a.issues)
     .slice(0, limit)
 }
@@ -81,18 +97,19 @@ export function deriveComplianceHealth(issues, transactionsBuilt = null) {
 }
 
 export function deriveDashboardKpis(issues, uploadStats = null) {
-  const high = issues.filter((i) => i.severity === 'high').length
-  const medium = issues.filter((i) => i.severity === 'medium').length
-  const resolved = issues.filter((i) => i.status === 'resolved').length
-  const pending = issues.filter((i) => i.status !== 'resolved' && i.status !== 'rejected').length
+  const issuesFound = sumWeights(issues)
+  const high = sumWeights(issues, (i) => i.severity === 'high')
+  const medium = sumWeights(issues, (i) => i.severity === 'medium')
+  const resolved = sumWeights(issues, (i) => i.status === 'resolved')
+  const pending = sumWeights(issues, (i) => i.status !== 'resolved' && i.status !== 'rejected')
 
   const transactions = uploadStats?.transactionsBuilt
     ?? uploadStats?.rowsRead
     ?? null
 
   return {
-    transactions: transactions ?? issues.length,
-    issuesFound: issues.length,
+    transactions: transactions ?? issuesFound,
+    issuesFound,
     high,
     medium,
     resolved,
@@ -279,13 +296,13 @@ export function deriveMonthlyTrend(issues) {
     const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
     if (!byMonth.has(monthKey)) byMonth.set(monthKey, { month: label, monthKey, issues: 0, resolved: 0 })
     const row = byMonth.get(monthKey)
-    row.issues += 1
-    if (issue.status === 'resolved') row.resolved += 1
+    row.issues += issueWeight(issue)
+    if (issue.status === 'resolved') row.resolved += issueWeight(issue)
   }
   // Year-month keys sort chronologically, so an FY upload runs Apr → Mar.
   const rows = [...byMonth.values()].sort((a, b) => a.monthKey.localeCompare(b.monthKey))
   if (rows.length === 0) {
-    return [{ month: 'Current', monthKey: null, issues: issues.length, resolved: issues.filter((i) => i.status === 'resolved').length }]
+    return [{ month: 'Current', monthKey: null, issues: sumWeights(issues), resolved: sumWeights(issues, (i) => i.status === 'resolved') }]
   }
   return rows.map(({ month, monthKey, issues: iss, resolved }) => ({ month, monthKey, issues: iss, resolved }))
 }
@@ -319,8 +336,8 @@ export function deriveSectionMonthlyTrend(issues, limit = 5) {
     }
     const row = byMonth.get(monthKey)
     const section = sectionOf(issue)
-    row[kept.has(section) ? section : SECTION_TREND_OTHERS] += 1
-    row.total += 1
+    row[kept.has(section) ? section : SECTION_TREND_OTHERS] += issueWeight(issue)
+    row.total += issueWeight(issue)
   }
   const months = [...byMonth.values()].sort((a, b) => a.monthKey.localeCompare(b.monthKey))
   return { sections, months }

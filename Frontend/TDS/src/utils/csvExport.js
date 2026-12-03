@@ -54,16 +54,35 @@ function flatLabel(column) {
 }
 
 /**
+ * A CSV built piece by piece, for rows that arrive a page at a time: `add(rows)`
+ * as they come, then `download(filename)`.
+ */
+export function createCsv(columns) {
+  // Leading BOM so Excel opens ₹ and other non-ASCII characters correctly.
+  const parts = ['\ufeff' + columns.map((c) => csvEscape(flatLabel(c))).join(',')]
+  return {
+    add(rows) {
+      if (!rows.length) return
+      parts.push('\r\n' + rows.map((row) => columns.map((c) => csvEscape(exportValue(c, row))).join(',')).join('\r\n'))
+    },
+    download(filename) {
+      saveBlob(filename, new Blob(parts, { type: 'text/csv;charset=utf-8;' }))
+    },
+  }
+}
+
+/**
  * columns: [{ label: 'Doc No.', value: (row) => row.docNo }, ...]
  * Triggers a browser download — no server round-trip, the CSV is built
  * entirely from data already loaded on the page.
  */
 export function downloadCsv(filename, columns, rows) {
-  const header = columns.map((c) => csvEscape(flatLabel(c))).join(',')
-  const lines = rows.map((row) => columns.map((c) => csvEscape(exportValue(c, row))).join(','))
-  // Leading BOM so Excel opens ₹ and other non-ASCII characters correctly.
-  const csv = '\ufeff' + [header, ...lines].join('\r\n')
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+  const csv = createCsv(columns)
+  csv.add(rows)
+  csv.download(filename)
+}
+
+function saveBlob(filename, blob) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url

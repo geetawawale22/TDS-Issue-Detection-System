@@ -8,10 +8,10 @@ from sqlalchemy.orm import sessionmaker
 
 from api.issues import ledger_event
 from db.database import Base
-from db.models import LedgerLine, TrackedIssue
+from db.models import LedgerLine, ReportLine, StoredTotalsState, TrackedIssue
 from ingestion.sap_translator import build_transactions_from_sap_export
-from services.category_report import category_report_rows
-from services.ledger_store import save_run_lines
+from services.category_report import ReportFilters, category_rows, category_summary, lines_without_report
+from services.ledger_store import refresh_document_state, refresh_issue_state, save_run_lines
 from services.tds_case_builder import classify_event
 
 
@@ -54,28 +54,96 @@ def _issue(db, **values):
     db.commit()
 
 
+def _rows(db, **options):
+    return category_rows(db, ReportFilters(company_codes=["1001"]), **options)["items"]
+
+
+def _counts(db):
+    return {c["id"]: c["count"] for c in category_summary(db, ReportFilters())["categories"] if c["count"]}
+
+
 def test_saved_issue_row_stays_in_its_category_while_open(db):
     _save(db, REPORT)
     _issue(db, status="open")
-    rows = category_report_rows(db, None, "1001")["rows"]
+    refresh_issue_state(db, ["1001"])
+    rows = _rows(db)
     assert [(r["status"], r["reportCategory"]) for r in rows] == [("issue", "not_deducted")]
     assert db.query(LedgerLine).one().report_category == "not_deducted"
+    assert _counts(db) == {"not_deducted": 1}
 
 
 def test_issue_resolved_by_a_later_correction_moves_to_resolved(db):
     _save(db, REPORT)
     docs = [{"docNo": "5100000001", "tdsEffect": 334.0, "postingDate": "2026-01-20"}]
     _issue(db, status="resolved", resolution_type="CORRECTION_POSTED", correction_docs=json.dumps(docs))
-    row = category_report_rows(db, None, "1001")["rows"][0]
+    refresh_issue_state(db, ["1001"])
+    row = _rows(db, tab="resolved")[0]
     assert row["status"] == "corrected"
     assert row["reportCategory"] == "resolved"
     assert row["resolvedFrom"] == "not_deducted"
     assert row["reportTdsAmount"] == 334.0
     assert row["linkedDoc"] == "5100000001"
+    resolved = next(c for c in category_summary(db, ReportFilters())["categories"] if c["id"] == "resolved")
+    assert (resolved["count"], resolved["resolved"], resolved["deducted"], resolved["difference"]) == (1, 1, 334.0, 0.0)
+
+
+def test_manual_resolve_and_reopen_update_one_document(db):
+    _save(db, REPORT)
+    _issue(db, status="open")
+    refresh_issue_state(db, ["1001"])
+    issue = db.query(TrackedIssue).one()
+    issue.status, issue.resolution_type = "resolved", "MANUAL"
+    db.commit()
+    refresh_document_state(db, "1001", "2026", "3190024299")
+    assert _counts(db) == {"resolved": 1}
+    assert db.query(LedgerLine).one().has_open_issue is False
+    issue.status, issue.resolution_type = "open", None
+    db.commit()
+    refresh_document_state(db, "1001", "2026", "3190024299")
+    assert _counts(db) == {"not_deducted": 1}
+    assert db.query(LedgerLine).one().has_open_issue is True
+
+
+def test_correction_entry_of_a_resolved_document_is_not_counted_twice(db):
+    _save(db, REPORT)
+    entry = {**ROW, "Document_Number": "5100000001", "Posting_Date": "2026-01-20"}
+    txns = build_transactions_from_sap_export([entry])
+    report = {
+        **REPORT, "docNo": "5100000001", "status": "passed", "reportCategory": "excess", "tdsAmount": 334.0,
+        "applicableAmount": None, "rowKind": "correction", "correctionOf": "3190024299", "postingDate": "2026-01-20",
+    }
+    items = [(txn, classify_event(txn), ledger_event(txn, classify_event(txn), None)) for txn in txns]
+    save_run_lines(db, 2, items, reports={id(txns[0]): report})
+    _issue(db, status="resolved", resolution_type="CORRECTION_POSTED", correction_docs=json.dumps([{"docNo": "5100000001", "tdsEffect": 334.0}]))
+    refresh_issue_state(db, ["1001"])
+    assert _counts(db) == {"resolved": 2}
+    resolved = next(c for c in category_summary(db, ReportFilters())["categories"] if c["id"] == "resolved")
+    assert resolved["deducted"] == 334.0
+    row = next(r for r in _rows(db) if r["docNo"] == "5100000001")
+    assert (row["resolvedFrom"], row["reportCountedOn"]) == ("excess", "3190024299")
+
+
+def test_search_status_and_paging(db):
+    _save(db, REPORT)
+    refresh_issue_state(db, ["1001"])
+    assert len(_rows(db, search="3190024299")) == 1
+    assert _rows(db, search="no such document") == []
+    assert _rows(db, search="%") == []
+    assert len(_rows(db, status="issue")) == 1
+    assert _rows(db, status="passed") == []
+    assert _rows(db, page=2) == []
 
 
 def test_lines_saved_before_report_rows_are_counted(db):
     _save(db, None)
-    result = category_report_rows(db, None, "1001")
-    assert result["rows"] == []
-    assert result["linesWithoutReport"] == 1
+    assert _rows(db) == []
+    assert lines_without_report(db, ReportFilters()) == 1
+
+
+def test_lines_saved_by_an_older_version_are_filled_in(db):
+    _save(db, REPORT)
+    db.query(ReportLine).delete()
+    db.query(StoredTotalsState).delete()
+    db.commit()
+    refresh_issue_state(db, ["1001"])
+    assert _counts(db) == {"not_deducted": 1}

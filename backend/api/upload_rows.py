@@ -211,19 +211,27 @@ def upload_rows_page(
     condition = _view_condition(view)
     if condition is not None:
         conditions.append(condition)
+    # Tab counts, the table's total and whether rows carry categories, in one pass.
     tab_counts = dict.fromkeys(ISSUE_TABS, 0)
-    tab_counts.update({
-        name: int(count)
-        for name, count in db.query(UploadRow.issue_tab, func.count(UploadRow.id))
-        .filter(*conditions, UploadRow.issue_tab.isnot(None))
-        .group_by(UploadRow.issue_tab)
-    })
-    has_categories = db.query(UploadRow.id).filter(*conditions, UploadRow.report_category.isnot(None)).first() is not None
+    total = with_category = 0
+    for name, count, categorised in db.query(
+        UploadRow.issue_tab, func.count(UploadRow.id), _count(UploadRow.report_category.isnot(None)),
+    ).filter(*conditions).group_by(UploadRow.issue_tab):
+        total += count
+        with_category += int(categorised or 0)
+        if name is not None:
+            tab_counts[name] = int(count)
+    has_categories = with_category > 0
     if tab in ISSUE_TABS and has_categories:
         conditions.append(UploadRow.issue_tab == tab)
-    query = db.query(UploadRow.seq, UploadRow.data).filter(*conditions)
-    total = query.count()
-    rows = query.order_by(UploadRow.seq).offset((page - 1) * page_size).limit(page_size).all()
+        total = tab_counts[tab]
+    # Ids first (from the index): the rows are wide, and only this page's are needed.
+    ids = [row[0] for row in (
+        db.query(UploadRow.id).filter(*conditions).order_by(UploadRow.seq).offset((page - 1) * page_size).limit(page_size)
+    )]
+    rows = []
+    for start in range(0, len(ids), 1000):
+        rows += db.query(UploadRow.seq, UploadRow.data).filter(UploadRow.id.in_(ids[start:start + 1000])).order_by(UploadRow.seq)
     return {
         "items": [json.loads(row.data) for row in rows],
         "total": total,

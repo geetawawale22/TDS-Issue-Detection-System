@@ -4,29 +4,24 @@ import DataTable from '@/components/Common/DataTable'
 import SearchInput from '@/components/Common/SearchInput'
 import ExportPeriodDialog from '@/components/Common/ExportPeriodDialog'
 import StatusBadge from '@/components/Common/StatusBadge'
-import { downloadCsv, downloadWorkbook } from '@/utils/csvExport'
+import { reportParams } from '@/services/reportsService'
 import { formatCurrency } from '@/utils/utils'
-import { periodFileSuffix, rowsInPeriod } from '@/utils/reportPeriod'
-import {
-  AGE_BUCKETS, ISSUE_STATUS_COLUMNS, buildIssueStatusReport, issueStatusSheets,
-} from '@/utils/issueStatusReport'
+import { periodFileSuffix } from '@/utils/reportPeriod'
+import { AGE_BUCKETS, ISSUE_STATUS_COLUMNS, issueStatusTabs, prepareIssueStatusRows } from '@/utils/issueStatusReport'
+import { exportReport, exportSource, useDebounced, useReportRows } from './reportData'
 
 const STATUS_TONES = { open: 'danger', partial: 'warning', resolved: 'success' }
 const PAGE_SIZE = 200
 
-function numericSort(col) {
-  return (r) => {
-    const v = col.excelValue ? col.excelValue(r) : col.value(r)
-    return v == null || v === '' ? null : Number(v)
-  }
-}
+// Columns the server cannot sort by (the rest are SORT_COLUMNS in backend services/issue_status_report.py).
+const NOT_SORTABLE = new Set(['serial', 'status', 'ageDays', 'ageBucket', 'correctionDocs', 'remark'])
 
 const TABLE_COLUMNS = ISSUE_STATUS_COLUMNS.map((col) => ({
   key: col.id,
   header: col.label,
   headerClassName: col.numeric ? 'report-col-num' : undefined,
   cellClassName: col.numeric ? 'report-col-num' : col.wide ? 'report-col-wide' : 'report-col',
-  sortValue: col.sortValue ?? (col.numeric ? numericSort(col) : (r) => col.value(r)),
+  sortable: !NOT_SORTABLE.has(col.id),
   render: col.id === 'status'
     ? (r) => <StatusBadge label={col.value(r)} tone={STATUS_TONES[r.statusGroup] ?? 'neutral'} />
     : col.id === 'remark'
@@ -40,52 +35,45 @@ const TABLE_COLUMNS = ISSUE_STATUS_COLUMNS.map((col) => ({
 /**
  * Open Issues & Correction Status viewer: All / Open / Partly Corrected /
  * Resolved tabs, an age strip (click a bucket to show only those issues),
- * CSV of the tab on screen and an Excel workbook with the summaries.
+ * CSV of the tab on screen and an Excel workbook with the summaries. Rows come
+ * from the server a page at a time; `scope` is the Reports page's financial
+ * year and filters, `summary` its counts.
  */
-export default function IssueStatusReportModal({ title, description, report, filenameBase, onClose }) {
+export default function IssueStatusReportModal({ title, description, scope, summary, filenameBase, onClose }) {
   const [activeTab, setActiveTab] = useState('all')
   const [ageFilter, setAgeFilter] = useState(null)
   const [search, setSearch] = useState('')
   const [exportFormat, setExportFormat] = useState(null)
 
-  const tab = report.tabs.find((t) => t.id === activeTab) ?? report.tabs[0]
+  const tabs = issueStatusTabs(summary)
+  const tab = tabs.find((t) => t.id === activeTab) ?? tabs[0]
+  const allTotal = tabs[0].count
 
-  const matchesView = useMemo(() => {
-    const term = search.trim().toLowerCase()
-    return (row) => {
-      if (ageFilter && row.ageBucket !== ageFilter) return false
-      if (!term) return true
-      return [row.docNo, row.vendor, row.vendorId, row.vendorPan, row.category, row.section, row.resolutionNote, ...(row.correctionDocs || []).map((d) => d?.docNo)]
-        .some((v) => String(v ?? '').toLowerCase().includes(term))
-    }
-  }, [ageFilter, search])
-
-  const rows = useMemo(() => tab.rows.filter(matchesView), [tab, matchesView])
-  const pendingImpact = useMemo(() => rows.reduce((sum, row) => (
-    row.statusGroup === 'resolved' ? sum
-      : sum + Math.abs(Number(row.statusGroup === 'partial' && row.remainingShortfall != null ? row.remainingShortfall : row.taxImpact) || 0)
-  ), 0), [rows])
+  const params = useMemo(() => reportParams(scope), [scope])
+  const debouncedSearch = useDebounced(search.trim())
+  const view = useMemo(() => ({ tab: tab.id, age: ageFilter || '', search: debouncedSearch }), [tab.id, ageFilter, debouncedSearch])
+  const rows = useReportRows('issue-status', params, view, PAGE_SIZE)
+  const items = useMemo(() => prepareIssueStatusRows(rows.items), [rows.items])
+  const total = rows.server.total
 
   // Pending issues (open + partly corrected) per age bucket, for the strip.
-  const pendingByAge = useMemo(() => {
-    const counts = new Map(AGE_BUCKETS.map((b) => [b.id, 0]))
-    for (const row of report.tabs[0].rows) {
-      if (row.statusGroup !== 'resolved' && counts.has(row.ageBucket)) counts.set(row.ageBucket, counts.get(row.ageBucket) + 1)
-    }
-    return counts
-  }, [report])
+  const pendingByAge = useMemo(() => new Map(
+    (summary?.ageRows || []).map((row) => [row.id, row.open + row.partial]),
+  ), [summary])
 
-  const exportSourceRows = exportFormat === 'csv' ? tab.rows.filter(matchesView) : report.tabs[0].rows
-
-  function runExport(period) {
+  async function runExport(period, onProgress) {
     const suffix = periodFileSuffix(period)
-    if (exportFormat === 'csv') {
-      const fileTab = tab.id === 'all' ? 'all' : tab.sheet.toLowerCase().replace(/[^a-z0-9]+/g, '-')
-      const periodRows = rowsInPeriod(exportSourceRows, period).map((row, i) => ({ ...row, serial: i + 1 }))
-      downloadCsv(`${filenameBase}-${fileTab}${suffix}.csv`, ISSUE_STATUS_COLUMNS, periodRows)
-    } else {
-      downloadWorkbook(`${filenameBase}${suffix}.xlsx`, issueStatusSheets(buildIssueStatusReport(rowsInPeriod(report.tabs[0].rows, period))))
-    }
+    const csv = exportFormat === 'csv'
+    const fileTab = tab.id === 'all' ? 'all' : tab.sheet.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+    await exportReport({
+      kind: 'issue-status',
+      scope,
+      period,
+      format: exportFormat,
+      filename: csv ? `${filenameBase}-${fileTab}${suffix}.csv` : `${filenameBase}${suffix}.xlsx`,
+      view: csv ? view : {},
+      onProgress,
+    })
     setExportFormat(null)
   }
 
@@ -103,7 +91,7 @@ export default function IssueStatusReportModal({ title, description, report, fil
         </div>
 
         <div className="report-tabs" role="tablist" aria-label="Issue status">
-          {report.tabs.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -113,7 +101,7 @@ export default function IssueStatusReportModal({ title, description, report, fil
               onClick={() => setActiveTab(t.id)}
             >
               {t.label}
-              <span className="report-tab-count">{t.rows.length.toLocaleString()}</span>
+              <span className="report-tab-count">{t.count.toLocaleString()}</span>
             </button>
           ))}
         </div>
@@ -142,15 +130,16 @@ export default function IssueStatusReportModal({ title, description, report, fil
               onChange={setSearch}
             />
             <span className="report-modal-count">
-              {rows.length.toLocaleString()} issue{rows.length === 1 ? '' : 's'}
-              {' · '}Pending tax impact {formatCurrency(pendingImpact)}
+              {rows.loading ? 'Loading… ' : ''}
+              {total.toLocaleString()} issue{total === 1 ? '' : 's'}
+              {' · '}Pending tax impact {formatCurrency(rows.totals.pendingImpact || 0)}
             </span>
           </div>
           <div className="report-modal-export-actions">
             <button
               className="btn btn-outline btn-sm"
               type="button"
-              disabled={report.tabs[0].rows.length === 0}
+              disabled={allTotal === 0}
               onClick={() => setExportFormat('csv')}
               title="Download this tab (with the search and age filter) for a month or date range"
             >
@@ -159,7 +148,7 @@ export default function IssueStatusReportModal({ title, description, report, fil
             <button
               className="btn btn-outline btn-sm"
               type="button"
-              disabled={report.tabs[0].rows.length === 0}
+              disabled={allTotal === 0}
               onClick={() => setExportFormat('excel')}
               title="Summaries by age, category and vendor, then one sheet per status"
             >
@@ -171,14 +160,15 @@ export default function IssueStatusReportModal({ title, description, report, fil
         <div className="report-modal-table">
           <DataTable
             columns={TABLE_COLUMNS}
-            data={rows}
+            data={items}
             pageSize={PAGE_SIZE}
-            emptyState={
+            server={rows.server}
+            emptyState={rows.loading ? <div className="data-table-empty">Loading issues…</div> : (
               <div className="empty-state">
-                <div className="empty-state-title">No issues here</div>
-                <div className="empty-state-desc">Nothing in the current filters is {tab.label.toLowerCase()}.</div>
+                <div className="empty-state-title">{rows.error ? 'Could not load the issues' : 'No issues here'}</div>
+                <div className="empty-state-desc">{rows.error || `Nothing in the current filters is ${tab.label.toLowerCase()}.`}</div>
               </div>
-            }
+            )}
           />
         </div>
       </div>
@@ -190,7 +180,7 @@ export default function IssueStatusReportModal({ title, description, report, fil
           note={exportFormat === 'csv'
             ? `${tab.label} tab${search.trim() || ageFilter ? ', search / age filter applied' : ''}`
             : 'Summaries by age, category and vendor, then one sheet per status'}
-          rows={exportSourceRows}
+          source={exportSource('issue-status', scope, exportFormat === 'csv' ? total : allTotal, exportFormat === 'csv' ? view : {})}
           recordLabel="issues"
           onCancel={() => setExportFormat(null)}
           onExport={runExport}

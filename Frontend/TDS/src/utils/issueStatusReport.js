@@ -182,6 +182,12 @@ export function buildIssueStatusReport(rows) {
   return { tabs, ageRows: [...ageRows, totals], vendorRows, categoryRows: [...categoryRows, totals], totals }
 }
 
+/** Tabs with their counts from GET /reports/issue-status/summary. */
+export function issueStatusTabs(summary) {
+  const totals = summary?.totals || {}
+  return ISSUE_STATUS_TABS.map((tab) => ({ ...tab, count: (tab.id === 'all' ? totals.count : totals[tab.id]) || 0 }))
+}
+
 const COUNT_COLUMNS = [
   { label: 'Total Issues', value: (r) => r.count },
   { label: 'Open', value: (r) => r.open },
