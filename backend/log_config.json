@@ -4,6 +4,9 @@
   "filters": {
     "errors_and_failed_requests": {
       "()": "core.logging_filters.ErrorsAndFailedRequests"
+    },
+    "hide_windows_connection_reset": {
+      "()": "core.logging_filters.HideWindowsConnectionReset"
     }
   },
   "formatters": {
@@ -57,6 +60,9 @@
       "handlers": ["access_console", "file"],
       "level": "INFO",
       "propagate": false
+    },
+    "asyncio": {
+      "filters": ["hide_windows_connection_reset"]
     }
   },
   "root": {
