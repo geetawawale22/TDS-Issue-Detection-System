@@ -11,52 +11,11 @@ function monthLabel(key) {
   return new Date(Number(y), Number(m) - 1, 1).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
 }
 
-function pctChange(current, previous) {
-  if (previous == null) return null
-  if (previous === 0) return current === 0 ? 0 : null
-  return ((current - previous) / previous) * 100
-}
-
 // Excel cell for an amount: a real number (sums/filters work), blank when absent.
 function amountCell(v) {
   if (v == null || v === '') return null
   const n = Number(v)
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : null
-}
-
-function formatPct(v) {
-  if (v == null) return '-'
-  const sign = v > 0 ? '+' : ''
-  return `${sign}${v.toFixed(1)}%`
-}
-
-// ── 1. Month-on-Month comparison (overall) ─────────────────────────────
-export function buildMonthlyComparisonReport(issues) {
-  const byMonth = new Map()
-  for (const i of issues) {
-    const key = monthKey(i.date)
-    if (!key) continue
-    if (!byMonth.has(key)) byMonth.set(key, { month: key, total: 0, high: 0, medium: 0, low: 0 })
-    const row = byMonth.get(key)
-    row.total += 1
-    row[i.severity] = (row[i.severity] || 0) + 1
-  }
-  const sorted = [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month))
-  const rows = sorted.map((row, idx) => ({
-    ...row,
-    monthLabel: monthLabel(row.month),
-    change: pctChange(row.total, sorted[idx - 1]?.total ?? null),
-  }))
-
-  const columns = [
-    { label: 'Month', value: (r) => r.monthLabel },
-    { label: 'Total Issues', value: (r) => r.total },
-    { label: 'High', value: (r) => r.high || 0 },
-    { label: 'Medium', value: (r) => r.medium || 0 },
-    { label: 'Low', value: (r) => r.low || 0 },
-    { label: '% Change vs Prior Month', value: (r) => formatPct(r.change) },
-  ]
-  return { columns, rows }
 }
 
 // ── 2. Vendor-wise Month-on-Month comparison ────────────────────────────

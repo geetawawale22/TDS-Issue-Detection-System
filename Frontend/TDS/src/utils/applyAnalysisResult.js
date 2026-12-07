@@ -1,7 +1,6 @@
 import toast from 'react-hot-toast'
 import { uploadSucceeded } from '@/redux/slices/issuesSlice'
 import { setDataSourceLabel, setLastSyncTime, setSyncStatus, setFinancialYear } from '@/redux/slices/appSlice'
-import { seedPansFromIssues } from '@/redux/slices/panSlice'
 import { dominantFinancialYear } from '@/utils/utils'
 
 /**
@@ -10,7 +9,6 @@ import { dominantFinancialYear } from '@/utils/utils'
  */
 export function applyAnalysisResult(dispatch, result, sourceLabel) {
   dispatch(uploadSucceeded(result))
-  dispatch(seedPansFromIssues(result.issues || []))
   // Show the FY the data belongs to, so its rows aren't hidden by an FY selected earlier.
   // A large SAP pull sends no rows, only its FY (result.financialYear).
   const financialYear = dominantFinancialYear(result.validationRows || []) || result.financialYear

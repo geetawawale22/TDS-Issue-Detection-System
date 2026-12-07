@@ -1,4 +1,4 @@
-import { Bell, Search, CalendarDays, RefreshCw, Building2, ShieldCheck, Menu } from 'lucide-react'
+import { CalendarDays, Building2, ShieldCheck, Menu } from 'lucide-react'
 import { useSelector, useDispatch } from 'react-redux'
 import { useAuth } from '@/context/AuthContext'
 import { setSelectedCompanyCode, setFinancialYear, toggleSidebar, FINANCIAL_YEAR_OPTIONS } from '@/redux/slices/appSlice'
@@ -73,22 +73,13 @@ export default function Navbar() {
         <div className="navbar-meta-divider" />
         <div className="navbar-meta-item">
           <div className={`navbar-sync-dot ${syncStatus}`} />
-          <span className="navbar-meta-value">Synced {lastSyncTime}</span>
+          <span className="navbar-meta-label">Sync</span>
+          <span className="navbar-meta-value">{lastSyncTime}</span>
         </div>
       </div>
 
       {/* Right: actions */}
       <div className="navbar-actions">
-        <button className="navbar-icon-btn" title="Search">
-          <Search size={15} />
-        </button>
-        <button className="navbar-icon-btn" title="Refresh">
-          <RefreshCw size={15} />
-        </button>
-        <button className="navbar-icon-btn navbar-bell-btn" title="Notifications">
-          <Bell size={15} />
-          <span className="navbar-badge">3</span>
-        </button>
         <ProfileMenu />
       </div>
     </div>

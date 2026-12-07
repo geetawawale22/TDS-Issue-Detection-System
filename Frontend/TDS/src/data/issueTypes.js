@@ -442,10 +442,6 @@ export const RULE_SCENARIOS = [
   },
 ]
 
-export function getScenario(id) {
-  return RULE_SCENARIOS.find((s) => s.id === id)
-}
-
 /** Older cached uploads may still carry the combined backend category; resolve
  * those to the directional label for display and filtering compatibility.
  */
@@ -631,38 +627,4 @@ export function issueTypeFilterOptionsFor(issues = [], selected = 'all') {
     .sort()
     .map((category) => [category, category])
   return [...options, ...extra]
-}
-
-/** 85% violations / 15% correctly-handled confirmations — an Issue Review feed should mostly surface exceptions. */
-export function pickWeightedScenario(rand) {
-  const violations = RULE_SCENARIOS.filter((s) => s.isViolation)
-  const clean = RULE_SCENARIOS.filter((s) => !s.isViolation)
-  const pool = rand() < 0.85 ? violations : clean
-  return pool[Math.floor(rand() * pool.length)]
-}
-
-const PAN_FORMAT_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/
-
-/**
- * Simulates PANVerificationService.verify_pan() — mock mode, since Mahindra
- * hasn't provided government PAN API credentials yet (see
- * backend/services/pan_verification_service.py). PAN validity is a
- * per-vendor fact (see mockData.js's vendorDirectory), not a per-issue
- * one, so this is keyed purely on the PAN string itself:
- *   - a malformed/missing PAN always comes back "Invalid Format" — that's
- *     a pure format check (_is_valid_pan_format), not a government lookup,
- *     so re-verifying a bad PAN can't "fix" it.
- *   - a well-formed PAN gets a live Active/Inactive draw from `randFn`,
- *     which is what a real re-check against the government DB would do.
- * `randFn` defaults to Math.random for live "Verify PAN" clicks; mockData.js
- * passes its seeded `rand` at build time so the initial directory is
- * reproducible.
- */
-export function simulatePanVerification(pan, randFn = Math.random) {
-  const isValidFormat = PAN_FORMAT_REGEX.test(pan || '')
-  if (!isValidFormat) {
-    return { pan: pan || '', status: 'Invalid Format', isValidFormat: false, aadhaarLinked: null, isMocked: true }
-  }
-  const status = randFn() > 0.92 ? 'Inactive' : 'Active'
-  return { pan, status, isValidFormat: true, aadhaarLinked: status === 'Active' ? randFn() > 0.2 : null, isMocked: true }
 }

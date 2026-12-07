@@ -4,15 +4,9 @@ import {
   deriveIssuesByType,
   deriveIssuesBySection,
   deriveTopVendors,
-  deriveComplianceHealth,
   deriveDashboardKpis,
-  deriveThresholdVendorsFromUpload,
-  deriveThresholdSectionBreakdown,
   deriveMonthlyTrend,
   deriveSectionMonthlyTrend,
-  deriveThresholdConsumptionTrend,
-  deriveMonthlyComparison,
-  deriveVendorMonthlyTrend,
   topVendorRows,
 } from '@/utils/liveAnalytics'
 import { getFinancialYear } from '@/utils/utils'
@@ -27,37 +21,12 @@ import {
 
 const LAST_UPLOAD_STORAGE_KEY = 'tds_last_upload_results'
 const LDC_UTILIZATION_STORAGE_KEY = 'tds_ldc_utilization_results'
-// Old browser-only correction register; imported into the backend once, then removed.
-const CORRECTION_REGISTER_STORAGE_KEY = 'tds_correction_register_v2'
-const LEGACY_CORRECTION_REGISTER_KEYS = ['tds_correction_register']
 const LAST_UPLOAD_SCHEMA_VERSION = 6
 // localStorage holds ~5 MB per origin and an upload row serialises to 1–2 KB,
 // so anything past this many rows can never be saved. Skipping the attempt
 // avoids stringifying tens of MB on every upload and correction.
 const LAST_UPLOAD_MAX_ROWS = 10000
 
-
-// The old UI kept the correction register in this browser. It now lives in
-// the backend; whatever is still here is imported once (see
-// CorrectionRegisterLoader) and then removed.
-export function readLegacyCorrectionGroups() {
-  if (typeof window === 'undefined') return []
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(CORRECTION_REGISTER_STORAGE_KEY) || 'null')
-    return Array.isArray(parsed?.correctionGroups) ? parsed.correctionGroups : []
-  } catch {
-    return []
-  }
-}
-
-export function clearLegacyCorrectionGroups() {
-  if (typeof window === 'undefined') return
-  try {
-    ;[CORRECTION_REGISTER_STORAGE_KEY, ...LEGACY_CORRECTION_REGISTER_KEYS].forEach((key) => window.localStorage.removeItem(key))
-  } catch {
-    // Storage blocked: nothing to clear.
-  }
-}
 
 // Drop correction flags the register no longer backs. A manual (MANUAL)
 // resolution exists only because of a correction group, so without an active
@@ -454,10 +423,6 @@ export function selectActiveValidationRows(state) {
   return scopeToCompanyAndFY(state.issues.uploadMeta?.validationRows || [], state)
 }
 
-export function selectActiveUploadMetaRows(state, key) {
-  return scopeToCompanyAndFY(state.issues.uploadMeta?.[key] || [], state)
-}
-
 export function selectActiveCaseLedger(state) {
   const { dataSource } = state.issues
   const { selectedCompanyCode, financialYear } = state.app
@@ -517,14 +482,6 @@ export function selectActiveVendors(state) {
 
 export function selectActiveSections(state) {
   return [...new Set(selectActiveIssues(state).map((i) => i.section).filter(Boolean))].sort()
-}
-
-export function selectActiveVendorCodes(state) {
-  return [...new Set(selectActiveIssues(state).map((i) => i.vendorId).filter(Boolean))].sort()
-}
-
-export function selectActiveVendorCodeOptions(state) {
-  return vendorCodeOptionsFrom(selectActiveIssues(state))
 }
 
 /** "Acme Ltd", or "Acme Ltd +1" when a vendor code is saved under several names. */
@@ -698,41 +655,12 @@ export function selectTopVendors(state) {
   return deriveTopVendors(selectDashboardIssues(state))
 }
 
-export function selectComplianceHealth(state) {
-  const issues = selectDashboardIssues(state)
-  const transactionsBuilt = !hasDashboardFilters(state) && issues.length === state.issues.uploadedIssues.length
-    ? state.issues.uploadMeta?.stats?.transactionsBuilt
-    : null
-  return deriveComplianceHealth(issues, transactionsBuilt)
-}
-
 export function selectMonthlyTrend(state) {
   return deriveMonthlyTrend(selectDashboardIssues(state))
 }
 
 export function selectSectionMonthlyTrend(state) {
   return deriveSectionMonthlyTrend(selectDashboardIssues(state))
-}
-
-export function selectMonthlyComparison(state) {
-  return deriveMonthlyComparison(selectDashboardIssues(state))
-}
-
-export function selectVendorMonthlyTrend(state) {
-  return deriveVendorMonthlyTrend(selectDashboardIssues(state))
-}
-
-export function selectThresholdVendors(state) {
-  const thresholdVendors = scopeToCompanyAndFY(state.issues.uploadMeta?.thresholdVendors || [], state)
-  return deriveThresholdVendorsFromUpload(thresholdVendors, selectActiveIssues(state))
-}
-
-export function selectThresholdSectionBreakdown(state) {
-  return deriveThresholdSectionBreakdown(selectThresholdVendors(state))
-}
-
-export function selectThresholdConsumptionTrend(state) {
-  return deriveThresholdConsumptionTrend(selectActiveIssues(state))
 }
 
 export function selectLdcUtilization(state) {
@@ -771,10 +699,6 @@ export function selectLdcUtilization(state) {
       statusLabel,
     }
   }).filter(Boolean)
-}
-
-export function selectActiveTdsCases(state) {
-  return selectActiveUploadMetaRows(state, 'tdsCases')
 }
 
 export function selectCorrectionGroups(state) {

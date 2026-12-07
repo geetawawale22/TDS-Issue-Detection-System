@@ -2,9 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useRef } from 'react
 import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { useDispatch, useSelector } from 'react-redux'
-import { setCredentials, clearCredentials, setAuthLoading, setAuthError } from '@/redux/slices/authSlice'
-import { setAvailableCompanyCodes, clearCompanyCodes } from '@/redux/slices/appSlice'
-import authService, { persistSession, clearSession, tokenTtlMs } from '@/services/authService'
+import { setCredentials, clearCredentials, setAuthLoading, setAuthError, updateUser } from '@/redux/slices/authSlice'
+import {
+  setAvailableCompanyCodes, setSelectedCompanyCode, clearCompanyCodes, defaultCompanyCode,
+} from '@/redux/slices/appSlice'
+import authService, { persistSession, clearSession, tokenTtlMs, updateStoredUser } from '@/services/authService'
 import { MESSAGES } from '@/utils/messages'
 
 const AuthContext = createContext(null)
@@ -35,13 +37,46 @@ export function AuthProvider({ children }) {
     return () => { if (logoutTimerRef.current) clearTimeout(logoutTimerRef.current) }
   }, [authState.token, scheduleAutoLogout])
 
+  // On opening the app with a saved session: an accountant's company codes as
+  // granted now (an admin may have changed them), so a refresh picks them up.
+  // Login loads them itself.
+  useEffect(() => {
+    if (!authState.token || !authState.user || authState.user.role === 'admin') return
+    let cancelled = false
+    authService.getMe()
+      .then((me) => {
+        if (cancelled) return
+        const companyCodes = me.company_codes ?? []
+        dispatch(updateUser({ companyCodes }))
+        updateStoredUser({ companyCodes })
+        dispatch(setAvailableCompanyCodes(companyCodes))
+      })
+      .catch(() => {}) // keep the saved codes; the server still limits the data
+    return () => { cancelled = true }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   const login = useCallback(async (payload) => {
     dispatch(setAuthLoading(true))
     try {
-      const { token, user } = await authService.login(payload)
-      persistSession(token, user, payload.rememberMe ?? false)
+      const { token, user: loginUser } = await authService.login(payload)
+      const rememberMe = payload.rememberMe ?? false
+      // Saved first: api.js sends the saved token, which getMe() needs.
+      persistSession(token, loginUser, rememberMe)
+      let user = loginUser
+      if (loginUser.role !== 'admin') {
+        try {
+          const me = await authService.getMe()
+          user = { ...loginUser, companyCodes: me.company_codes ?? [] }
+        } catch {
+          clearSession()
+          throw new Error('Signed in, but your company codes could not be loaded. Please try again.')
+        }
+        persistSession(token, user, rememberMe)
+      }
       dispatch(setCredentials({ token, user }))
+      // Admin: all company codes. Accountant: his one code, or all of his codes.
       dispatch(setAvailableCompanyCodes(user.companyCodes ?? []))
+      dispatch(setSelectedCompanyCode(defaultCompanyCode(user.companyCodes ?? [])))
       scheduleAutoLogout(token)
       toast.success(MESSAGES.LOGIN_SUCCESS(user.name), { duration: 3000 })
       navigate('/dashboard', { replace: true })
@@ -51,20 +86,6 @@ export function AuthProvider({ children }) {
       toast.error(message)
     }
   }, [dispatch, navigate, scheduleAutoLogout])
-
-  const signup = useCallback(async (payload) => {
-    dispatch(setAuthLoading(true))
-    try {
-      const { message } = await authService.signup(payload)
-      dispatch(setAuthLoading(false))
-      toast.success(message || 'Account created! Please sign in.')
-      navigate('/login', { replace: true })
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Signup failed.'
-      dispatch(setAuthError(message))
-      toast.error(message)
-    }
-  }, [dispatch, navigate])
 
   const forgotPassword = useCallback(async (payload) => {
     dispatch(setAuthLoading(true))
@@ -124,7 +145,7 @@ export function AuthProvider({ children }) {
       user: authState.user, token: authState.token,
       isAuthenticated: authState.isAuthenticated, isLoading: authState.isLoading,
       error: authState.error, permissions: authState.permissions,
-      login, signup, forgotPassword, resetPassword, setPassword, logout,
+      login, forgotPassword, resetPassword, setPassword, logout,
     }}>
       {children}
     </AuthContext.Provider>

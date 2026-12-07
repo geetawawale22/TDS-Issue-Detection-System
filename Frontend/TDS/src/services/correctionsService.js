@@ -28,12 +28,6 @@ const correctionsService = {
     const { data } = await api.post(`/corrections/${groupId}/reject`, { note })
     return data
   },
-
-  /** One-time move of the register the old UI kept in this browser. */
-  async importLegacy(groups) {
-    const { data } = await api.post('/corrections/import-legacy', { groups }, { skipGlobalLoader: true })
-    return data
-  },
 }
 
 export default correctionsService

@@ -10,6 +10,11 @@ const COMPANY_CODE_KEY = 'tds_selected_company_code'
 // convention SapUploadPanel already used for its own "All company codes"
 // option. Always a valid selection regardless of availableCompanyCodes.
 export const ALL_COMPANIES = ''
+
+/** Selection right after login: the one code a user has, otherwise all of them. */
+export function defaultCompanyCode(codes) {
+  return codes.length === 1 ? codes[0] : ALL_COMPANIES
+}
 const FINANCIAL_YEAR_KEY = 'tds_selected_financial_year'
 const LAST_UPLOAD_STORAGE_KEY = 'tds_last_upload_results'
 
@@ -34,9 +39,10 @@ const storedSession = readStoredSession()
 const initialCompanyCodes = storedSession?.user?.companyCodes ?? []
 const storedCompanyCode = sessionStorage.getItem(COMPANY_CODE_KEY)
 const initialSelectedCode =
-  storedCompanyCode === ALL_COMPANIES || initialCompanyCodes.includes(storedCompanyCode)
+  initialCompanyCodes.length !== 1
+  && (storedCompanyCode === ALL_COMPANIES || initialCompanyCodes.includes(storedCompanyCode))
     ? storedCompanyCode
-    : initialCompanyCodes[0] ?? null
+    : defaultCompanyCode(initialCompanyCodes)
 
 const storedFinancialYear = typeof window !== 'undefined' ? sessionStorage.getItem(FINANCIAL_YEAR_KEY) : null
 // Any "FY 2026-27" style value is accepted, since an upload can switch to an
@@ -84,12 +90,14 @@ const appSlice = createSlice({
       state.dataSource = action.payload
     },
     setAvailableCompanyCodes(state, action) {
-      state.availableCompanyCodes = action.payload
-      if (state.selectedCompanyCode !== ALL_COMPANIES && !action.payload.includes(state.selectedCompanyCode)) {
-        state.selectedCompanyCode = action.payload[0] ?? null
-        if (state.selectedCompanyCode) {
-          sessionStorage.setItem(COMPANY_CODE_KEY, state.selectedCompanyCode)
-        }
+      const codes = action.payload
+      state.availableCompanyCodes = codes
+      // Keep the current choice while it is still allowed; a single code is always that code.
+      const keep = codes.length !== 1
+        && (state.selectedCompanyCode === ALL_COMPANIES || codes.includes(state.selectedCompanyCode))
+      if (!keep) {
+        state.selectedCompanyCode = defaultCompanyCode(codes)
+        sessionStorage.setItem(COMPANY_CODE_KEY, state.selectedCompanyCode)
       }
     },
     setSelectedCompanyCode(state, action) {

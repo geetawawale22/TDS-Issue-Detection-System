@@ -13,11 +13,10 @@ const authService = {
    * POST /auth/login -> { access_token, token_type, role, full_name }
    * The rest of the profile (id, email) is read straight out of the JWT
    * payload, which already carries { user_id, email, role } (see
-   * backend/core/security.py). company_codes has no self-service endpoint
-   * for non-admins yet — admins implicitly have access to every code
-   * (mirrors backend/core/dependencies.py get_user_company_codes),
-   * accountants get an empty list here (the profile modal fetches the real
-   * list for the logged-in user via getMe() below).
+   * backend/core/security.py). Admins implicitly have access to every code
+   * (mirrors backend/core/dependencies.py get_user_company_codes);
+   * accountants get an empty list here, and AuthContext fills in their
+   * granted codes from getMe() once the session is saved.
    */
   async login({ email, password }) {
     const { data } = await api.post('/auth/login', { email, password })
@@ -34,16 +33,6 @@ const authService = {
     }
 
     return { token, user }
-  },
-
-  /**
-   * There is no open self-registration endpoint on the backend — only an
-   * admin, via POST /admin/users, can create accounts. This is kept only so
-   * the UI layer has something to call if that ever changes; today it
-   * always rejects.
-   */
-  async signup() {
-    throw new Error('Self-service signup is not available. Ask an administrator to create your account.')
   },
 
   /**

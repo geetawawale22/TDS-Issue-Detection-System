@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import {
   Download, FileSearch, SlidersHorizontal, RotateCcw,
-  Activity, AlertOctagon, AlertTriangle, CheckCircle2, CheckCheck, IdCard, Loader2, CircleSlash, X,
+  Activity, AlertOctagon, AlertTriangle, CheckCircle2, CheckCheck, CircleSlash, X,
   BadgeCheck, BadgeX, ChevronLeft, ChevronRight,
 } from 'lucide-react'
 import DataTable from '@/components/Common/DataTable'
@@ -16,16 +16,13 @@ import { groupMatchesIssue } from '@/utils/correctionMatching'
 import {
   CORRECTION_ROLE_LABELS, CORRECTION_ROLES_BY_METHOD, RECONCILE_TOLERANCE, correctionEffect, expectedTdsForIssue,
 } from '@/utils/correctionLabels'
-import SapUploadPanel from '@/components/Common/SapUploadPanel'
-import LiveDataBadge from '@/components/Common/LiveDataBadge'
 import {
   setSearchQuery, setVendorFilter, setSectionFilter, setSeverityFilter,
   setStatusFilter, setIssueTypeFilter, openDrawer, closeDrawer, resetFilters, correctionGroupUpdated,
   selectActiveIssues, selectActiveVendors, selectActiveSections, selectActiveValidationRows,
   issueDateKey,
 } from '@/redux/slices/issuesSlice'
-import { startVerifyPan, finishVerifyPan } from '@/redux/slices/panSlice'
-import { issueTypeFilterOptionsFor, getDisplayIssueType, simulatePanVerification, MULTI_CATEGORY_DELIMITER, RULE_SCENARIOS } from '@/data/issueTypes'
+import { issueTypeFilterOptionsFor, getDisplayIssueType, MULTI_CATEGORY_DELIMITER, RULE_SCENARIOS } from '@/data/issueTypes'
 import { filterIncludes, filterMatchesAny, selectedValues } from '@/utils/multiFilter'
 import { formatCurrency, formatDate, formatStatusLabel } from '@/utils/utils'
 import { sectionMatches } from '@/utils/sectionAliases'
@@ -508,7 +505,7 @@ export function validationRowsMatchingFilters(validationRows, filteredIssues, fi
 
 // serverRunId: a large SAP pull's run. Its rows are not in the browser; the same
 // cards, tabs and table are worked out and paged by the server (api/upload_rows.py).
-export default function Issues({ embedded = false, initialView = 'all', filtersFirst = false, beforeSummary = null, hideFilters = false, externalDocTypeFilter = null, onExternalDocTypeFilterChange = null, reviewOnly = false, serverRunId = null } = {}) {
+export default function Issues({ initialView = 'all', filtersFirst = false, beforeSummary = null, hideFilters = false, externalDocTypeFilter = null, onExternalDocTypeFilterChange = null, reviewOnly = false, serverRunId = null } = {}) {
   const serverMode = serverRunId != null && !reviewOnly
   const dispatch = useDispatch()
   const [searchParams] = useSearchParams()
@@ -543,73 +540,12 @@ export default function Issues({ embedded = false, initialView = 'all', filtersF
   const activeValidationRows = useSelector(selectActiveValidationRows)
   const vendorNames = useSelector(selectActiveVendors)
   const sections = useSelector(selectActiveSections)
+  // TDSCaseBuilder applies URL filters itself; here only the inner tab follows
+  // the link. searchParams stays a dependency so the tab also resets when the
+  // URL changes without `view` (e.g. the shared filter reset clears it).
   useEffect(() => {
-    if (embedded) {
-      setValidationView(LINKABLE_VIEWS.includes(initialView) ? initialView : 'all')
-      return
-    }
-
-    dispatch(resetFilters())
-    setActiveDocTypeFilter('all')
-
-    const view = searchParams.get('view')
-    const severity = searchParams.get('severity')
-    const status = searchParams.get('status')
-    const issueType = searchParams.get('type')
-    const section = searchParams.get('section')
-    const vendor = searchParams.get('vendor')
-
-    if (['all', 'issue', 'passed', 'insufficient', 'skipped'].includes(view)) {
-      setValidationView(view)
-    } else {
-      setValidationView('all')
-    }
-    if (severity) dispatch(setSeverityFilter(severity))
-    if (status) dispatch(setStatusFilter(status))
-    if (issueType) dispatch(setIssueTypeFilter(issueType))
-    if (section) dispatch(setSectionFilter(section))
-    if (vendor) dispatch(setVendorFilter(vendor))
-  }, [dispatch, embedded, initialView, searchParams])
-
-  // PAN is verified for every vendor in the loaded issue set at once, not
-  // per-issue (see IssueDrawer, which just displays the result) — this
-  // mirrors how a real bulk PAN-verification API call would work: one
-  // request per vendor, not one per issue row.
-  const [bulkVerifying, setBulkVerifying] = useState(false)
-
-  function handleVerifyAllPans() {
-    if (bulkVerifying) return
-    const vendorPanMap = new Map()
-    for (const issue of issues) {
-      if (issue.vendorId && issue.vendorId !== '—' && !vendorPanMap.has(issue.vendorId)) {
-        vendorPanMap.set(issue.vendorId, issue.vendorPan)
-      }
-    }
-    const vendorIds = [...vendorPanMap.keys()]
-    if (vendorIds.length === 0) {
-      toast('No vendors to verify')
-      return
-    }
-    setBulkVerifying(true)
-    vendorIds.forEach((id) => dispatch(startVerifyPan(id)))
-    // Simulate the latency of a real bulk government PAN API round-trip.
-    setTimeout(() => {
-      let active = 0, inactive = 0, invalid = 0
-      vendorIds.forEach((vendorId) => {
-        const result = simulatePanVerification(vendorPanMap.get(vendorId))
-        dispatch(finishVerifyPan({ vendorId, result: { ...result, checkedAt: new Date().toISOString() } }))
-        if (result.status === 'Active') active++
-        else if (result.status === 'Inactive') inactive++
-        else invalid++
-      })
-      setBulkVerifying(false)
-      toast.success(
-        `Verified ${vendorIds.length} vendor PAN${vendorIds.length === 1 ? '' : 's'} — ${active} active`
-        + (inactive ? `, ${inactive} inactive` : '')
-        + (invalid ? `, ${invalid} invalid format` : ''),
-      )
-    }, 900)
-  }
+    setValidationView(LINKABLE_VIEWS.includes(initialView) ? initialView : 'all')
+  }, [initialView, searchParams])
 
   const filterValues = useMemo(() => ({
     searchQuery, vendorFilter, sectionFilter, docTypeFilter: activeDocTypeFilter,
@@ -1485,7 +1421,7 @@ export default function Issues({ embedded = false, initialView = 'all', filtersF
 
   if (serverMode && serverSummary && !serverSummary.available) {
     return (
-      <div className={embedded ? 'issues-embedded' : undefined}>
+      <div>
         {beforeSummary}
         <div className="case-empty-source">
           This SAP pull was analysed before its rows were saved for this page. Pull it again to see its cards and rows here;
@@ -1496,30 +1432,7 @@ export default function Issues({ embedded = false, initialView = 'all', filtersF
   }
 
   return (
-    <div className={embedded ? 'issues-embedded' : undefined}>
-      {!embedded && (
-      <div className="page-header">
-        <div>
-          <div className="breadcrumb">
-            <span>Home</span><span className="breadcrumb-sep">›</span>
-            <span className="breadcrumb-current">Issues</span>
-          </div>
-          <h1 className="page-title">Issues</h1>
-        </div>
-        <div className="issues-header-actions">
-          <LiveDataBadge />
-          <button className="btn btn-outline" type="button" onClick={handleVerifyAllPans} disabled={bulkVerifying}>
-            {bulkVerifying ? <Loader2 size={14} className="spin" /> : <IdCard size={14} />}
-            {bulkVerifying ? 'Verifying PANs…' : 'Verify All PANs'}
-          </button>
-          <button className="btn btn-outline" type="button">
-            <Download size={14} />Export
-          </button>
-        </div>
-      </div>
-      )}
-
-      {!embedded && <SapUploadPanel />}
+    <div>
 
       {!hideFilters && filtersFirst && filterBar}
       {beforeSummary}

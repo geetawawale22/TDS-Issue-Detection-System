@@ -2,8 +2,6 @@ import { configureStore } from '@reduxjs/toolkit'
 import authReducer from './slices/authSlice'
 import appReducer, { setDataSourceLabel, setFinancialYear, setLastSyncTime, setSyncStatus } from './slices/appSlice'
 import issuesReducer, { readCachedLastUpload, restoreLastUpload } from './slices/issuesSlice'
-import dashboardReducer from './slices/dashboardSlice'
-import panReducer from './slices/panSlice'
 import { dominantFinancialYear } from '@/utils/utils'
 
 export const store = configureStore({
@@ -11,8 +9,6 @@ export const store = configureStore({
     auth: authReducer,
     app: appReducer,
     issues: issuesReducer,
-    dashboard: dashboardReducer,
-    pan: panReducer,
   },
   // Redux Toolkit's development checks walk the whole state on every action.
   // With a 75k-row SAP pull in the store that took ~1.5s on load and ~100ms

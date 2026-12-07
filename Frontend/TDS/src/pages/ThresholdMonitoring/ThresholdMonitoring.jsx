@@ -2,13 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { useSelector } from 'react-redux'
 import { AlertOctagon, Gauge, ShieldCheck, Download, BadgePercent, ChevronDown, ChevronRight, Maximize2, X } from 'lucide-react'
 import DataTable from '@/components/Common/DataTable'
-// Vendor Threshold Tracker disabled: thresholdStatusToTone was only used by its table.
-// import StatusBadge, { thresholdStatusToTone } from '@/components/Common/StatusBadge'
 import StatusBadge from '@/components/Common/StatusBadge'
 import ProgressBar from '@/components/Common/ProgressBar'
 import LiveDataBadge from '@/components/Common/LiveDataBadge'
 import {
-  // selectThresholdVendors, // Vendor Threshold Tracker disabled
   selectActiveValidationRows,
   selectIsLive,
   selectLdcUtilization,
@@ -16,7 +13,6 @@ import {
 import { fetchLdcCertificates } from '@/services/ldcService'
 import { formatCurrency, formatDate } from '@/utils/utils'
 import { downloadCsv } from '@/utils/csvExport'
-// formatStatusLabel was only used by the (disabled) Vendor Threshold Tracker.
 import { Bar, BarChart, CartesianGrid, LabelList, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import SearchInput from '@/components/Common/SearchInput'
 import '@/components/Common/Common.css'
@@ -84,12 +80,9 @@ function certificateValidity(validFromValue, validToValue) {
 
 export default function ThresholdMonitoring() {
   const [search, setSearch] = useState('')
-  // Vendor Threshold Tracker disabled; the LDC tracker is the only table.
-  // const [activeTracker, setActiveTracker] = useState('ldc')
   const [ldcCertificates, setLdcCertificates] = useState([])
   const [expandedLdcKey, setExpandedLdcKey] = useState(null)
   const [expandedChart, setExpandedChart] = useState(null) // 'limitVsUsed' | 'trend' | null
-  // const vendors = useSelector(selectThresholdVendors)
   const ldcUtilization = useSelector(selectLdcUtilization)
   const validationRows = useSelector(selectActiveValidationRows)
   const selectedCompanyCode = useSelector((state) => state.app.selectedCompanyCode)
@@ -213,16 +206,6 @@ export default function ThresholdMonitoring() {
       })
   }, [ldcCertificateByKey, currentLdcUtilization, validationRows, selectedCompanyCode])
 
-  // ---- Vendor Threshold Tracker (disabled) ----
-  // const exceeded = vendors.filter((v) => v.status === 'exceeded')
-  // const near      = vendors.filter((v) => v.status === 'near')
-  // const safe      = vendors.filter((v) => v.status === 'safe')
-  // const panIssues = vendors.filter((v) => v.status === 'pan_issue')
-  //
-  // const filtered = useMemo(
-  //   () => vendors.filter((v) => v.name.toLowerCase().includes(search.toLowerCase())),
-  //   [search, vendors],
-  // )
   // One row per PAN + certificate; the vendors billed under it are listed
   // when the row is expanded, and are searchable too.
   const filteredLdc = useMemo(() => {
@@ -444,41 +427,6 @@ export default function ThresholdMonitoring() {
       </div>
     )
   }
-
-  // ---- Vendor Threshold Tracker (disabled): summary cards and table columns ----
-  // const summaryCards = [
-  //   { label: 'Exceeded',   value: exceeded.length, icon: AlertOctagon, tone: 'danger',  sub: 'Requires immediate review' },
-  //   { label: 'PAN Issues', value: panIssues.length, icon: AlertOctagon, tone: 'danger', sub: 'PAN missing or invalid' },
-  //   { label: 'Near Limit', value: near.length,      icon: Gauge,        tone: 'warning', sub: 'Within 75–100% of limit' },
-  //   { label: 'Safe',       value: safe.length,      icon: ShieldCheck,  tone: 'success', sub: 'Comfortably under threshold' },
-  // ]
-  //
-  // const columns = [
-  //   { key: 'pan', header: 'PAN', render: (r) => <span className="font-mono" style={{ fontSize: 12.5, fontWeight: 600 }}>{r.pan || '—'}</span> },
-  //   { key: 'name', header: 'Vendor', render: (r) => <div style={{ fontSize: 12.5, fontWeight: 600 }}>{r.name || '—'}</div> },
-  //   { key: 'vendorCodes', header: 'Vendor Code', render: (r) => (
-  //     <span className="font-mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
-  //       {(r.vendorCodes || []).length ? r.vendorCodes.join(', ') : '—'}
-  //     </span>
-  //   )},
-  //   { key: 'section',       header: 'Section',   render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{r.section}</span> },
-  //   { key: 'threshold',     header: 'Threshold', render: (r) => (
-  //     <span className="font-mono" style={{ fontSize: 11.5 }}>
-  //       {r.threshold == null ? 'Not determined' : formatCurrency(r.threshold)}
-  //     </span>
-  //   )},
-  //   { key: 'currentAmount', header: 'Current',   render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.currentAmount)}</span> },
-  //   { key: 'status',        header: 'Status',    sortValue: (r) => (
-  //     r.status === 'pan_issue' ? 'PAN Issue' : formatStatusLabel(r.status)
-  //   ), render: (r) => (
-  //     <StatusBadge label={r.status === 'pan_issue' ? 'PAN Issue' : formatStatusLabel(r.status)} tone={thresholdStatusToTone(r.status)} />
-  //   )},
-  //   { key: 'progress',      header: 'Progress',  render: (r) => (
-  //     r.threshold == null
-  //       ? <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>—</span>
-  //       : <div style={{ width: 130 }}><ProgressBar value={r.progress} showLabel /></div>
-  //   )},
-  // ]
 
   // Export: every vendor under every active certificate (the search box does
   // not narrow it), one row per vendor + certificate, with the certificate's
@@ -707,27 +655,6 @@ export default function ThresholdMonitoring() {
         </div>
       </div>
 
-      {/* Vendor Threshold Tracker disabled: its hint and Exceeded / PAN Issues / Near Limit / Safe cards.
-      {isLive && (
-        <p className="sap-hint" style={{ border: '1px solid var(--color-border)', borderRadius: 8, marginBottom: 10, background: 'var(--color-surface)' }}>
-          Vendor thresholds are derived from your latest SAP upload (issue amounts by vendor + section).
-        </p>
-      )}
-
-      <div className="summary-grid-4">
-        {summaryCards.map((c) => (
-          <div key={c.label} className="kpi-card">
-            <div className="kpi-icon-row">
-              <span className="kpi-label">{c.label}</span>
-              <div className={`kpi-icon-box ${c.tone}`}><c.icon size={14} /></div>
-            </div>
-            <span className="kpi-value">{c.value}</span>
-            <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{c.sub}</span>
-          </div>
-        ))}
-      </div>
-      */}
-
       {isLive && (
         <div className="summary-grid-4" style={{ marginTop: 12 }}>
           <div className="kpi-card">
@@ -795,17 +722,6 @@ export default function ThresholdMonitoring() {
               >
                 LDC Certificate Limit Tracker
               </button>
-              {/* Vendor Threshold Tracker disabled.
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTracker === 'vendor'}
-                className={`threshold-tab ${activeTracker === 'vendor' ? 'active' : ''}`}
-                onClick={() => setActiveTracker('vendor')}
-              >
-                Vendor Threshold Tracker
-              </button>
-              */}
             </div>
           </div>
           <SearchInput
@@ -824,9 +740,6 @@ export default function ThresholdMonitoring() {
           renderExpandedRow={renderLdcPan}
           emptyState={<div className="data-table-empty">No LDC utilization found in the latest SAP upload</div>}
         />
-        {/* Vendor Threshold Tracker disabled.
-        <DataTable columns={columns} data={filtered} pageSize={8} />
-        */}
       </div>
     </div>
   )

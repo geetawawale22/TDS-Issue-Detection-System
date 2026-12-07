@@ -1,0 +1,51 @@
+# Frontend – UAT readiness checklist
+
+Review date: 2026-12-04 (branch `TDS_new_approach`). Production build passes; one bundle-size warning.
+Work through it step by step; tick items as they are done.
+
+## 1. Fix before UAT
+
+### Deployment / config
+- [ ] No env file for the API address. `src/services/api.js:6` falls back to `http://<same-host>:8000`; over HTTPS every call is blocked as mixed content. Add `.env.production` (or `.env.uat`) with `VITE_API_BASE_URL`.
+- [ ] (Backend) CORS only allows origins on port 5173 over http (`backend/main.py:39-45`). A built app served from another port/domain cannot reach the API.
+- [ ] (Backend) `FRONTEND_URL` for invite/reset email links defaults to a hard-coded LAN IP (`backend/services/email_service.py:25`). Set it to the UAT address.
+- [ ] Web server must send unknown paths to `index.html` (refresh on `/dashboard`, email links to `/reset-password/:token`, `/set-password/:token`).
+- [ ] Serve the built `dist/` for UAT, not `vite dev` (much slower with large SAP pulls).
+
+### Data between users on a shared browser
+- [ ] Logout clears only the token (`src/context/AuthContext.jsx` `logout`). The last upload stays in Redux, localStorage (`tds_last_upload_results`, `tds_ldc_utilization_results`) and IndexedDB (`tds_upload_cache`), so the next user on that browser can see it.
+
+### Accountant role
+- [x] Accountants log in with an empty company-code list (`src/services/authService.js:33`), so the navbar company selector is hidden and an accountant with 2+ codes cannot switch. Fixed 2026-12-07: codes loaded from `/auth/me` at login and on app open; default selection = the one code, or "All" (admin: 1001/1079/1081).
+- [ ] Company-code access, next steps: (2) accountants see only the SAP Data API tab in Settings (Vendor line items + LDC master, own codes); (3) backend SAP API open to accountants, server adds `Company_Code IN (own codes)` to preview / download / analyse / LDC import, rejects other views, jobs visible per user; (4) LDC certificate list scoped by company, LDC / vendor master Excel upload admin-only.
+
+## 2. Fake / placeholder UI testers will see
+- [x] Navbar (`src/components/Navbar/Navbar.jsx:82-91`): Search, Refresh, Bell do nothing; bell always shows "3". (removed)
+- [x] Dashboard (`src/pages/Dashboard/Dashboard.jsx:289`): "Sync Data" button does nothing. (removed 2026-12-07)
+- [x] Login (`src/pages/Login/Login.jsx`): "Continue with Google Workspace" does nothing. (removed with its "or" divider and CSS, 2026-12-07)
+- [ ] Login: "Remember me for 30 days" is wrong (JWT expires after 8 h by default).
+- [ ] Settings (`src/pages/Settings/Settings.jsx`), shown to every role, none of it real:
+  - Organization: fake name/PAN/TAN ("Meridian Holdings", `AAACM1234A`), fixed FY list, Save does nothing.
+  - GCP Config: always "Connected", fake project/service account, Test Connection does nothing.
+  - Sync / Notifications: switches and Save not wired.
+  - Audit Logs: made-up people and times.
+- [ ] `src/redux/slices/appSlice.js`: unused `workspaceName: 'Meridian Holdings Pvt Ltd'`.
+- [ ] `index.html` points to `/shield.svg` but there is no `public/` folder (missing favicon).
+
+## 3. Dead code cleanup (done 2026-12-04; build passes, ~1,260 lines removed)
+- [x] Unimported files: `pages/IssueReview/` (jsx + css), `components/Common/Timeline.jsx` (+ its CSS in `Common.css`), charts `ComplianceHealthChart`, `IssuesBySectionChart`, `MonthlyComparisonChart`, `ThresholdConsumptionChart`, `VendorMonthlyChart`.
+- [x] `redux/slices/dashboardSlice.js`: in the store, never read.
+- [x] Stray empty `Frontend/package-lock.json`.
+- [x] Mock PAN chain: `data/mockData.js`, `panSlice`, `simulatePanVerification`, `pickWeightedScenario`, `getScenario`, and the never-rendered non-embedded header in `pages/Issues/Issues.jsx` ("Verify All PANs", "Export", upload panel).
+- [x] Commented-out "Vendor Threshold Tracker" blocks in `pages/ThresholdMonitoring/ThresholdMonitoring.jsx`.
+- [x] Legacy browser correction-register import (`issuesSlice.js` `readLegacyCorrectionGroups` / `clearLegacyCorrectionGroups`, `redux/correctionRegister.js`, `correctionsService.importLegacy`). Removed; a browser still holding `tds_correction_register_v2` is no longer imported. Backend `POST /corrections/import-legacy` is now unused (backend cleanup, not done).
+- [x] `signup()` in `authService.js` and `AuthContext.jsx`.
+- [x] Unused exports and what they orphaned: `panStatusToTone`, `thresholdStatusToTone`, 9 unused selectors in `issuesSlice.js`, 7 unused `derive*` functions + `SECTION_THRESHOLDS` in `liveAnalytics.js`, `uploadVendorMaster`, `analyseSapData`, `buildMonthlyComparisonReport` (+ `pctChange`, `formatPct`), `ALL_DATES`, `periodLabel`, `cn`. Re-scan shows no unused exports left.
+- [x] `embedded` prop in `Issues.jsx`, the non-embedded branch of its URL-filter effect and the unstyled `issues-embedded` class; `embedded` dropped from both `<Issues>` uses in `TDSCaseBuilder.jsx`. The inner tab still resets when the URL changes.
+
+## 4. Worth doing, not blocking
+- [ ] `xlsx` 0.18.5 has known security issues (prototype pollution, slow regex) and parses user uploads; fixed versions come from the SheetJS CDN, not npm.
+- [ ] 852 kB chunk (mostly `xlsx` + `jspdf`): load export libraries only when Export is clicked.
+- [ ] Fonts load from Google Fonts; self-host if the corporate network blocks it.
+- [ ] No ESLint or test setup, though the code has `eslint-disable` comments.
+- [ ] Route guards check login only, not role (UI hides admin tabs; backend enforces roles).

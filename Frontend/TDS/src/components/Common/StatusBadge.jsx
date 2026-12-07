@@ -13,21 +13,6 @@ export function issueStatusToTone(status) {
   return 'neutral'
 }
 
-export function thresholdStatusToTone(status) {
-  if (status === 'exceeded') return 'danger'
-  if (status === 'pan_issue') return 'danger'
-  if (status === 'near')     return 'warning'
-  if (status === 'unclassified') return 'neutral'
-  return 'success'
-}
-
-export function panStatusToTone(status) {
-  if (status === 'Active')   return 'success'
-  if (status === 'Inactive') return 'warning'
-  if (status === 'Not verified') return 'neutral'
-  return 'danger' // 'Deactivated' / 'Invalid Format'
-}
-
 export default function StatusBadge({ label, tone = 'neutral', className = '' }) {
   if (!label) return null
   return (

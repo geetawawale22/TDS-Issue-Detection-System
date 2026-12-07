@@ -922,12 +922,12 @@ export default function TDSCaseBuilder() {
           <IssueHistory mode="open" showCards refreshKey={trackingRunId} barFilters={openIssueBarFilters} />
         </>
       ) : activeTab === 'issues' ? (
-        <Issues embedded initialView={searchParams.get('view') || 'all'} hideFilters beforeSummary={resultsTabsPanel} externalDocTypeFilter={docTypeFilter} onExternalDocTypeFilterChange={setDocTypeFilter} serverRunId={serverOnly ? trackingRunId : null} />
+        <Issues initialView={searchParams.get('view') || 'all'} hideFilters beforeSummary={resultsTabsPanel} externalDocTypeFilter={docTypeFilter} onExternalDocTypeFilterChange={setDocTypeFilter} serverRunId={serverOnly ? trackingRunId : null} />
       ) : activeTab === 'gl' ? (
         <>
           {resultsTabsPanel}
           {/* Review drawer for the GL issues pop-up, shared with the Issues tab. */}
-          <Issues embedded reviewOnly />
+          <Issues reviewOnly />
           <div className="table-card">
           <DataTable
             columns={glColumns}

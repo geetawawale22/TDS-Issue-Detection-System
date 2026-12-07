@@ -78,10 +78,6 @@ export function formatDateTime(dateInput) {
   return `${formatDate(date)} ${hours}:${minutes}`
 }
 
-export function cn(...classes) {
-  return classes.filter(Boolean).join(' ')
-}
-
 export function initials(name) {
   return name
     .split(' ')

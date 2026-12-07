@@ -3,14 +3,13 @@ import { useDispatch, useSelector } from 'react-redux'
 import { useNavigate } from 'react-router-dom'
 import {
   Activity, AlertOctagon, AlertTriangle, CheckCircle2,
-  Clock, FileSearch, RefreshCw, Database, CalendarDays, ArrowUp, ArrowDown,
+  Clock, FileSearch, Database, CalendarDays, ArrowUp, ArrowDown,
   SlidersHorizontal, RotateCcw, Maximize2, X, BadgeCheck, BadgeX,
 } from 'lucide-react'
 import IssuesByTypeChart from '@/components/Charts/IssuesByTypeChart'
 import SectionComplianceChart from '@/components/Charts/SectionComplianceChart'
 import MonthlyTrendChart from '@/components/Charts/MonthlyTrendChart'
 import TopVendorsChart from '@/components/Charts/TopVendorsChart'
-import LiveDataBadge from '@/components/Common/LiveDataBadge'
 import issuesService from '@/services/issuesService'
 import ledgerService from '@/services/ledgerService'
 import {
@@ -284,12 +283,6 @@ export default function Dashboard() {
             <span className="breadcrumb-current">Dashboard</span>
           </div>
           <h1 className="page-title">Dashboard</h1>
-        </div>
-        <div className="issues-header-actions">
-          <LiveDataBadge />
-          <button className="btn btn-outline" type="button">
-            <RefreshCw size={14} />Sync Data
-          </button>
         </div>
       </div>
 

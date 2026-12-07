@@ -5,14 +5,10 @@
  * A period is { mode: 'month' | 'range' | 'all', basis, from, to } where
  * from/to are 'YYYY-MM-DD' (a month is turned into its first and last day).
  */
-import { formatDate } from '@/utils/utils'
-
 export const DATE_BASES = [
   { id: 'postingDate', label: 'Posting Date', of: (row) => row.postingDate || row.date },
   { id: 'billDate', label: 'Bill Date', of: (row) => row.documentDate },
 ]
-
-export const ALL_DATES = { mode: 'all', basis: 'postingDate', from: '', to: '' }
 
 export function dateKey(value) {
   const key = String(value || '').slice(0, 10)
@@ -54,15 +50,6 @@ export function rowsInPeriod(rows, period) {
     if (!key) return false
     return (!period.from || key >= period.from) && (!period.to || key <= period.to)
   })
-}
-
-export function periodLabel(period) {
-  if (!period || period.mode === 'all') return 'All dates'
-  const basis = (DATE_BASES.find((b) => b.id === period.basis) ?? DATE_BASES[0]).label
-  if (period.mode === 'month' && period.from) return `${basis}: ${monthLabel(period.from.slice(0, 7))}`
-  const from = period.from ? formatDate(period.from) : 'start'
-  const to = period.to ? formatDate(period.to) : 'end'
-  return `${basis}: ${from} to ${to}`
 }
 
 /** Appended to the file name, e.g. "-2026-04" or "-2026-04-01-to-2026-04-15". */

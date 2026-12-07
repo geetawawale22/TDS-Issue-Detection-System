@@ -38,19 +38,6 @@ export async function exportSapTableCsv({ table, otherConditions = '' }) {
   }
 }
 
-/** Run the TDS analysis on every SAP row matching the filters (same result as an Excel upload). */
-// includeInformational: also save "correct" rule results (e.g. TDS Deducted as
-// per LDC) as issues. Off, as for a file upload: they are not problems.
-export async function analyseSapData({ table, otherConditions = '', companyCode = '', includeInformational = false }) {
-  const response = await api.post('/sap-data/analyse', {
-    table,
-    other_conditions: otherConditions,
-    company_code: companyCode,
-    include_informational: includeInformational,
-  }, { timeout: LONG_TIMEOUT })
-  return response.data
-}
-
 /** Save every exemption row matching the filters into LDC Master (same as the certificate upload). */
 export async function importLdcFromSap({ table, otherConditions = '', companyCode = '' }) {
   const response = await api.post('/sap-data/import-ldc', {
