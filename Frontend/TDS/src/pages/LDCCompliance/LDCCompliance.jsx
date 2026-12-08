@@ -1,31 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useSelector } from 'react-redux'
+import { Link } from 'react-router-dom'
 import * as XLSX from 'xlsx'
 import toast from 'react-hot-toast'
 import {
-  AlertTriangle, Download, FileSpreadsheet, IdCard, Upload,
+  AlertTriangle, Download, FileSpreadsheet, IdCard,
   ShieldCheck, Search, RotateCcw,
 } from 'lucide-react'
 import DataTable from '@/components/Common/DataTable'
 import StatusBadge from '@/components/Common/StatusBadge'
-import { fetchLdcCertificates, uploadLdcCertificates } from '@/services/ldcService'
+import { fetchLdcCertificates } from '@/services/ldcService'
 import { downloadCsv, downloadExcel } from '@/utils/csvExport'
 import { formatDate } from '@/utils/utils'
 import SearchInput from '@/components/Common/SearchInput'
 import '@/components/Common/Common.css'
 import './LDCCompliance.css'
 
-const REQUIRED_COLUMNS = [
-  'PAN',
-  'Company_Code',
-  'Exemption_Number',
-  'Exemption_Percentage',
-  'Exemption_From',
-  'Exemption_To',
-]
-
-const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/
 const LDC_TEMP_STORAGE_KEY = 'tds.ldcCompliance.tempRows'
 const LDC_UPLOAD_META_KEY = 'tds.ldcCompliance.uploadMeta'
 const ldcPageCache = {
@@ -126,16 +117,6 @@ const SECTION_BY_WTAX_PAIR = {
 
 function clean(value) {
   return String(value ?? '').trim()
-}
-
-function normalizeHeader(value) {
-  return clean(value).replace(/\s+/g, '_')
-}
-
-function parseBool(value) {
-  if (clean(value) === '') return false
-  const text = clean(value).toLowerCase()
-  return ['true', 'yes', 'y', '1', 'verified', 'x', 'active'].includes(text)
 }
 
 function parseDateValue(value) {
@@ -330,15 +311,6 @@ function effectiveRateExplanation(row) {
   return `Normal rate ${normal}, less ${row.approvedRate}% exemption = ${formatEffectiveRates(row)}`
 }
 
-function ldcSectionKey(normalized) {
-  const explicitSection = clean(normalized.TDS_Section || normalized.Applicable_TDS_Section).toUpperCase()
-  if (explicitSection) return explicitSection
-  const wtaxType = clean(normalized.WTax_Type).toUpperCase()
-  const wtx = clean(normalized.WTx).toUpperCase()
-  if (wtaxType && wtx) return `${wtaxType}/${wtx}`
-  return wtx || wtaxType
-}
-
 function restoreRowsFromStorage() {
   // The backend is the source of truth for saved certificates. Older builds
   // stored the complete upload here, which can exceed the browser quota.
@@ -351,23 +323,6 @@ function restoreUploadMeta() {
     return JSON.parse(window.localStorage.getItem(LDC_UPLOAD_META_KEY) || 'null')
   } catch {
     return null
-  }
-}
-
-function compactIssueRow(row) {
-  return {
-    id: `issue-${row.rowNumber || row.id}`,
-    rowNumber: row.rowNumber,
-    certificateNumber: row.certificateNumber || '',
-    pan: row.pan || '',
-    vendorName: row.vendorName || '',
-    vendorCode: row.vendorCode || '',
-    companyCode: row.companyCode || '',
-    section: row.section || '',
-    approvedRate: row.approvedRate ?? null,
-    validFrom: row.validFrom instanceof Date ? row.validFrom.toISOString() : row.validFrom || null,
-    validTo: row.validTo instanceof Date ? row.validTo.toISOString() : row.validTo || null,
-    issues: row.issues ?? [],
   }
 }
 
@@ -391,101 +346,10 @@ function restoreUploadResult(uploadMeta, issueRows = []) {
   }
 }
 
-function saveUploadMeta(fileName, result, issueRows = []) {
-  try {
-    window.localStorage.setItem(LDC_UPLOAD_META_KEY, JSON.stringify({
-      fileName,
-      inserted: result.inserted ?? 0,
-      updated: result.updated ?? 0,
-      issueRows: result.issueRows ?? 0,
-      totalRows: result.totalRows,
-      issues: issueRows.map(compactIssueRow),
-    }))
-  } catch {
-    // Summary metadata is helpful after refresh, but not required for upload.
-  }
-}
-
 function uploadSummary(uploadResult, rowCount) {
-  if (!uploadResult) return `Required columns: ${REQUIRED_COLUMNS.join(', ')}`
-  const csvRows = uploadResult.totalRows ?? rowCount
+  const totalRows = uploadResult.totalRows ?? rowCount
   const uniqueSaved = uploadResult.inserted + uploadResult.updated
-  return `${csvRows} CSV rows · ${uniqueSaved} unique saved · ${uploadResult.issueRows} issue rows`
-}
-
-function normalizeRow(row, index) {
-  const normalized = {}
-  Object.entries(row).forEach(([key, value]) => {
-    normalized[normalizeHeader(key)] = value
-  })
-
-  const rawPan = clean(normalized.PAN || normalized.Tax_Number_3 || normalized.Tax_Number_1).toUpperCase()
-  const pan = rawPan.length === 15 ? rawPan.slice(2, 12) : rawPan
-  const validFrom = parseDateValue(normalized.Valid_From || normalized.Exemption_From)
-  const validTo = parseDateValue(normalized.Valid_To || normalized.Exemption_To)
-  const rate = Number(clean(normalized.Approved_TDS_Rate || normalized.Exemption_Percentage))
-  const limit = Number(clean(normalized.Approved_Amount_Limit || normalized.Exemption_Threshold))
-
-  return {
-    id: `ldc-${index}`,
-    rowNumber: index + 2,
-    certificateNumber: clean(normalized.Certificate_Number || normalized.Exemption_Number),
-    pan,
-    vendorName: clean(normalized.Vendor_Name || normalized.Supplier_Name || normalized.Supplier),
-    vendorCode: clean(normalized.Vendor_Code || normalized.Supplier),
-    companyCode: clean(normalized.Company_Code),
-    deductorTan: clean(normalized.Deductor_TAN).toUpperCase(),
-    wtaxType: clean(normalized.WTax_Type).toUpperCase(),
-    wtx: clean(normalized.WTx).toUpperCase(),
-    section: formatSectionDisplay(ldcSectionKey(normalized)),
-    approvedRate: Number.isFinite(rate) ? rate : null,
-    validFrom,
-    validTo,
-    taxYear: clean(normalized.Tax_Year),
-    approvedLimit: Number.isFinite(limit) ? limit : null,
-    status: clean(normalized.Status || 'ACTIVE').toUpperCase(),
-    isVerified: parseBool(normalized.Is_Verified || normalized.W_Tax || 'true'),
-    lastVerifiedDate: parseDateValue(normalized.Last_Verified_Date),
-    parentCertificateNumber: clean(normalized.Parent_Certificate_Number),
-    isChildCertificate: parseBool(normalized.Is_Child_Certificate),
-    remarks: clean(normalized.Remarks),
-  }
-}
-
-function validateRows(rows) {
-  const certificateCounts = new Map()
-  rows.forEach((row) => {
-    if (!row.certificateNumber) return
-    const key = `${row.certificateNumber}|${row.pan}|${row.vendorCode}|${row.companyCode}|${row.deductorTan}|${row.wtaxType}|${row.wtx}|${row.section}`
-    certificateCounts.set(key, (certificateCounts.get(key) ?? 0) + 1)
-  })
-
-  return rows.map((row) => {
-    const issues = []
-    if (!row.certificateNumber) issues.push('Certificate number missing')
-    if (!PAN_RE.test(row.pan)) issues.push('PAN format invalid')
-    if (!row.vendorName) issues.push('Vendor name missing')
-    if (!row.companyCode) issues.push('Company code missing')
-    if (!row.section) issues.push('TDS section missing')
-    if (row.approvedRate == null) issues.push('Exemption percentage missing/invalid')
-    if (row.approvedRate != null && (row.approvedRate < 0 || row.approvedRate > 100)) issues.push('Exemption percentage must be between 0 and 100')
-    if (!row.validFrom) issues.push('Valid From date missing/invalid')
-    if (!row.validTo) issues.push('Valid To date missing/invalid')
-    if (row.validFrom && row.validTo && row.validFrom > row.validTo) issues.push('Valid From is after Valid To')
-    if (row.status !== 'ACTIVE') issues.push('Certificate status is not ACTIVE')
-    if (!row.isVerified) issues.push('Certificate not verified')
-    if (row.isChildCertificate && !row.parentCertificateNumber) issues.push('Child certificate missing parent certificate')
-
-    const duplicateKey = `${row.certificateNumber}|${row.pan}|${row.vendorCode}|${row.companyCode}|${row.deductorTan}|${row.wtaxType}|${row.wtx}|${row.section}`
-    if (certificateCounts.get(duplicateKey) > 1) issues.push('Duplicate certificate scope in upload')
-
-    return {
-      ...row,
-      vendorCodes: row.vendorCode ? [row.vendorCode] : [],
-      validationStatus: validationStatusForIssues(issues),
-      issues,
-    }
-  })
+  return `${totalRows} rows · ${uniqueSaved} unique saved · ${uploadResult.issueRows} issue rows`
 }
 
 function validationStatusForIssues(issues = []) {
@@ -496,7 +360,6 @@ function validationStatusForIssues(issues = []) {
 
 export default function LDCCompliance() {
   const selectedCompanyCode = useSelector((state) => state.app.selectedCompanyCode)
-  const isAdmin = useSelector((state) => state.auth.user?.role === 'admin')
   const [rows, setRows] = useState(() => ldcPageCache.rows ?? [])
   const [fileName, setFileName] = useState(() => ldcPageCache.fileName)
   const [search, setSearch] = useState(() => ldcPageCache.search)
@@ -507,8 +370,6 @@ export default function LDCCompliance() {
   const [uploadResult, setUploadResult] = useState(() => ldcPageCache.uploadResult)
   const [uploadIssues, setUploadIssues] = useState(() => ldcPageCache.uploadIssues ?? [])
   const [isLoadingCertificates, setIsLoadingCertificates] = useState(() => !(ldcPageCache.rows ?? []).some((row) => !row.isIssueRow))
-  const [isUploading, setIsUploading] = useState(false)
-  const inputRef = useRef(null)
 
   useEffect(() => {
     if (rows.length || !(ldcPageCache.rows ?? []).length) {
@@ -604,63 +465,6 @@ export default function LDCCompliance() {
       })
     return () => { isMounted = false }
   }, [])
-
-  async function handleFile(file) {
-    if (!file) return
-    const extension = file.name.split('.').pop()?.toLowerCase()
-    if (!['csv', 'xlsx', 'xls', 'xlsm'].includes(extension)) {
-      toast.error('Upload a CSV, XLSX, XLSM, or XLS file.')
-      return
-    }
-
-    try {
-      setIsUploading(true)
-      const buffer = await file.arrayBuffer()
-      const workbook = XLSX.read(buffer, { type: 'array', cellDates: true })
-      const sheet = workbook.Sheets[workbook.SheetNames[0]]
-      const rawRows = XLSX.utils.sheet_to_json(sheet, { defval: '' })
-      if (!rawRows.length) {
-        toast.error('The uploaded file has no LDC rows.')
-        return
-      }
-
-      const headers = Object.keys(rawRows[0]).map(normalizeHeader)
-      const missing = REQUIRED_COLUMNS.filter((column) => !headers.includes(column))
-      if (missing.length) {
-        toast.error(`Missing columns: ${missing.join(', ')}`)
-      }
-
-      const localRows = validateRows(rawRows.map(normalizeRow))
-      const result = await uploadLdcCertificates(file)
-      const backendIssuesByRow = new Map((result.certificates ?? []).map((row) => [row.rowNumber, row.issues ?? []]))
-
-      const mergedRows = localRows.map((row) => {
-        const backendIssues = backendIssuesByRow.get(row.rowNumber)
-        if (!backendIssues) return row
-        return {
-          ...row,
-          issues: backendIssues,
-          validationStatus: validationStatusForIssues(backendIssues),
-        }
-      })
-      const issueDetails = mergedRows.filter((row) => row.issues.length)
-      setRows(mergedRows)
-      setUploadIssues(issueDetails)
-      setIsLoadingCertificates(false)
-      // Do not cache the full certificate master in localStorage. The backend
-      // persists this upload and the saved-list endpoint restores it on load.
-      try { window.localStorage.removeItem(LDC_TEMP_STORAGE_KEY) } catch { /* storage may be unavailable */ }
-      setUploadResult(result)
-      saveUploadMeta(file.name, result, issueDetails)
-      setFileName(file.name)
-      toast.success(`LDC file saved. ${result.inserted} inserted, ${result.updated} updated.`)
-    } catch (error) {
-      toast.error(error.message || 'Could not upload this file. Check the format and try again.')
-    } finally {
-      setIsUploading(false)
-      if (inputRef.current) inputRef.current.value = ''
-    }
-  }
 
   const allowedRows = useMemo(
     () => rows.filter((row) => isAllowedLdcCompanyCode(row.companyCode)
@@ -806,7 +610,7 @@ export default function LDCCompliance() {
     all: 'Uploaded Rows',
     'unique-pans': 'Unique PANs',
     active: 'Active Certificates',
-    issues: 'LDC Upload Issues',
+    issues: 'LDC Data Issues',
     expiring: `Expiring in ${EXPIRING_SOON_DAYS} Days`,
   }[quickFilter]
 
@@ -861,33 +665,17 @@ export default function LDCCompliance() {
           <Breadcrumb current="LDC Master" />
           <h1 className="page-title">LDC Master</h1>
         </div>
-        {/* Excel upload is admin-only; accountants pull LDC master from Settings → SAP Data API. */}
-        {isAdmin && (
-          <>
-            <button className="btn btn-primary" type="button" disabled={isUploading} onClick={() => inputRef.current?.click()}>
-              <Upload size={14} />{isUploading ? 'Uploading…' : 'Upload LDC File'}
-            </button>
-            <input
-              ref={inputRef}
-              type="file"
-              accept=".csv,.xlsx,.xls,.xlsm"
-              className="ldc-file-input"
-              onChange={(e) => handleFile(e.target.files?.[0])}
-            />
-          </>
-        )}
       </div>
 
       <div className="ldc-upload-panel">
         <div className="ldc-upload-icon"><FileSpreadsheet size={22} /></div>
         <div className="ldc-upload-copy">
-          <div className="ldc-upload-title">{fileName || (isAdmin ? 'Upload LDC certificate master' : 'LDC certificate master')}</div>
+          <div className="ldc-upload-title">{fileName || 'LDC certificate master'}</div>
           <div className="ldc-upload-sub">
+            {/* Certificates come only from the SAP data API (no file upload). */}
             {uploadResult
               ? uploadSummary({ ...uploadResult, issueRows: visibleStats.issues }, rows.length)
-              : isAdmin
-                ? `Required columns: ${REQUIRED_COLUMNS.join(', ')}`
-                : 'Certificates of your company codes. Pull new ones from Settings → SAP Data API → Exemption / LDC master.'}
+              : <>Saved LDC certificates. Pull new or updated ones from <Link to="/settings?tab=sapApi">Settings → SAP Data API</Link> → Exemption / LDC master.</>}
           </div>
         </div>
       </div>
@@ -909,7 +697,7 @@ export default function LDCCompliance() {
           <span className="ldc-muted">Currently valid certificates</span>
         </button>
         <button type="button" className={`kpi-card ldc-kpi-button ${quickFilter === 'issues' ? 'is-active' : ''}`} onClick={() => setQuickFilter('issues')}>
-          <div className="kpi-icon-row"><span className="kpi-label">LDC Upload Issues</span><div className="kpi-icon-box danger"><AlertTriangle size={14} /></div></div>
+          <div className="kpi-icon-row"><span className="kpi-label">LDC Data Issues</span><div className="kpi-icon-box danger"><AlertTriangle size={14} /></div></div>
           <span className="kpi-value">{kpiValue(visibleStats.issues)}</span>
           <span className="ldc-muted">Rows needing review</span>
         </button>
@@ -924,7 +712,7 @@ export default function LDCCompliance() {
         <div className="table-card">
           <div className="table-card-header">
             <div>
-              <div className="table-card-title">{quickFilter === 'issues' ? 'LDC Upload Issues' : 'LDC Certificate Validation'}</div>
+              <div className="table-card-title">{quickFilter === 'issues' ? 'LDC Data Issues' : 'LDC Certificate Validation'}</div>
               <div className="ldc-muted">
                 {isCertificateDataPending && quickFilter !== 'issues'
                   ? `${quickFilterLabel} · loading saved certificates...`

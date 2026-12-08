@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useDispatch, useSelector } from 'react-redux'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { AlertTriangle, ChevronLeft, ChevronRight, Download, FileSpreadsheet, GitBranch, ListTree, RotateCcw, ShieldAlert, SlidersHorizontal, X } from 'lucide-react'
 import Issues, { issueMatchesFilters, issueRowsMatchingIssues, validationRowsMatchingFilters } from '@/pages/Issues/Issues'
 import DataTable from '@/components/Common/DataTable'
 import SearchInput from '@/components/Common/SearchInput'
 import MultiSelectFilter from '@/components/Common/MultiSelectFilter'
-import SapUploadPanel from '@/components/Common/SapUploadPanel'
 import IssueHistory from '@/pages/CorrectionCenter/IssueHistory'
 import issuesService from '@/services/issuesService'
 import ledgerService from '@/services/ledgerService'
@@ -489,7 +488,7 @@ export default function TDSCaseBuilder() {
     { label: 'Open Items', value: storedCounts.open ?? 0, icon: AlertTriangle, tone: 'warning', tab: 'ledger', filter: 'ledger-open', description: 'No clearing document found yet' },
     { label: 'Issue Groups', value: storedCounts.issue ?? 0, icon: ShieldAlert, tone: 'danger', tab: 'ledger', filter: 'ledger-issue', description: 'Groups with an open issue' },
     openSummary
-      ? { label: 'Open Issues', value: openSummary.open, icon: ShieldAlert, tone: 'danger', tab: 'open-issues', filter: 'open-issues', description: `All runs · ${issueRowCount.toLocaleString()} in this upload` }
+      ? { label: 'Open Issues', value: openSummary.open, icon: ShieldAlert, tone: 'danger', tab: 'open-issues', filter: 'open-issues', description: `All runs · ${issueRowCount.toLocaleString()} in the latest analysis` }
       : { label: 'Issues', value: issueRowCount, icon: ShieldAlert, tone: 'danger', tab: 'issues', filter: 'issues-all', description: 'Rows failing TDS rules' },
   ], [storedCounts, issueRowCount, openSummary, balancedNote])
   const canExpand = activeTab === 'ledger'
@@ -805,7 +804,7 @@ export default function TDSCaseBuilder() {
           Document Ledger ({ledgerGroupCount.toLocaleString()})
         </button>
         <button type="button" className={`case-tab ${activeTab === 'issues' ? 'active' : ''}`} onClick={() => applyQuickFilter('issues', 'issues-all')}>
-          Issues · This Upload ({issueRowCount.toLocaleString()})
+          Issues · Latest Analysis ({issueRowCount.toLocaleString()})
         </button>
         <button type="button" className={`case-tab ${activeTab === 'open-issues' ? 'active' : ''}`} onClick={() => applyQuickFilter('open-issues', 'open-issues')}>
           Open Issues · All Runs ({(openSummary?.open ?? 0).toLocaleString()})
@@ -900,15 +899,16 @@ export default function TDSCaseBuilder() {
         <div>
           <Breadcrumb current="TDS Analysis" />
           <h1 className="page-title">TDS Analysis</h1>
-          {hasUpload && <div className="case-source-line">Latest analysed file: <span className="font-mono">{uploadMeta.fileName}</span></div>}
+          {hasUpload && <div className="case-source-line">Latest analysis: <span className="font-mono">{uploadMeta.fileName}</span></div>}
         </div>
       </div>
 
-      <SapUploadPanel compact showResults={false} defaultCompanyCode="" followSelectedCompany={false} forceAllCompanyOption />
-
+      {/* Data comes only from the SAP data API (Settings → SAP Data API → Run TDS analysis). */}
       {!hasUpload && (
         <div className="case-empty-source">
-          Upload a combined SAP extract here to build the document ledger and issues.
+          No SAP data analysed in this browser yet. Pull vendor line items in{' '}
+          <Link to="/settings?tab=sapApi">Settings → SAP Data API</Link> and click <strong>Run TDS analysis</strong>.
+          Saved results from earlier runs are shown below.
         </div>
       )}
 

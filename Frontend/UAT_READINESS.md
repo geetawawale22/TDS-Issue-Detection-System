@@ -18,7 +18,7 @@ Work through it step by step; tick items as they are done.
 ### Accountant role
 - [x] Accountants log in with an empty company-code list (`src/services/authService.js:33`), so the navbar company selector is hidden and an accountant with 2+ codes cannot switch. Fixed 2026-12-07: codes loaded from `/auth/me` at login and on app open; default selection = the one code, or "All" (admin: 1001/1079/1081).
 - [x] Company-code access, all four steps done 2026-12-07: (2) accountants see only the SAP Data API tab in Settings (Vendor line items + LDC master, own codes); (3, done 2026-12-07) backend SAP API open to accountants, server adds `Company_Code IN (own codes)` to preview / download / analyse / LDC import, rejects other views, jobs visible per user, admin "All" = configured codes; (4) LDC certificate list scoped by company (certificates without a company code: admin only), LDC / vendor master Excel upload admin-only.
-- [ ] (Backend) `POST /issues/upload-case-sources` (temporary two-file case builder, still called by the frontend) ignores company codes entirely. Scope it or remove it.
+- [x] (Backend) `POST /issues/upload-case-sources` ignored company codes. Removed 2026-12-08 together with all CSV/Excel uploads (SAP extract `/issues/upload` + `/issues/template`, LDC `/ldc/upload-certificates`): data now comes only from the SAP Data API. `/ldc/upload-vendors` kept (no SAP view for the vendor master; no UI).
 
 ## 2. Fake / placeholder UI testers will see
 - [x] Navbar (`src/components/Navbar/Navbar.jsx:82-91`): Search, Refresh, Bell do nothing; bell always shows "3". (removed)
@@ -42,7 +42,7 @@ Work through it step by step; tick items as they are done.
 - [x] `embedded` prop in `Issues.jsx`, the non-embedded branch of its URL-filter effect and the unstyled `issues-embedded` class; `embedded` dropped from both `<Issues>` uses in `TDSCaseBuilder.jsx`. The inner tab still resets when the URL changes.
 
 ## 4. Worth doing, not blocking
-- [ ] `xlsx` 0.18.5 has known security issues (prototype pollution, slow regex) and parses user uploads; fixed versions come from the SheetJS CDN, not npm.
+- [ ] `xlsx` 0.18.5 has known security issues (prototype pollution, slow regex); fixed versions come from the SheetJS CDN, not npm. Lower risk since 2026-12-08: no file uploads are parsed any more, it only writes Excel exports and reads Excel date numbers.
 - [ ] 852 kB chunk (mostly `xlsx` + `jspdf`): load export libraries only when Export is clicked.
 - [ ] Fonts load from Google Fonts; self-host if the corporate network blocks it.
 - [ ] No ESLint or test setup, though the code has `eslint-disable` comments.

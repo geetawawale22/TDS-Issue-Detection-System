@@ -44,7 +44,7 @@ export default function LiveDataBadge() {
   if (dataSource !== 'upload' || !meta) return null
 
   return (
-    <span className="live-data-badge" title={meta.fileName || 'SAP upload'}>
+    <span className="live-data-badge" title={meta.fileName || 'SAP data'}>
       Live SAP · {activeIssues.length.toLocaleString()} issues
     </span>
   )

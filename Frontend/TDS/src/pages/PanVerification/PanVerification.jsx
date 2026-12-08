@@ -361,7 +361,7 @@ export default function PanVerification() {
             <div className="data-table-empty">
               {hasUpload
                 ? 'No PANs match this view for the selected Company/FY'
-                : 'Upload and analyse an SAP file on TDS Analysis to list vendor PANs'}
+                : 'Run a TDS analysis (Settings → SAP Data API) to list vendor PANs'}
             </div>
           }
         />

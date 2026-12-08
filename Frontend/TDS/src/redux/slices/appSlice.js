@@ -61,7 +61,7 @@ const initialState = {
   syncStatus:       lastUploadMeta ? 'synced' : 'idle',
   lastSyncTime:     lastUploadMeta ? 'Earlier' : 'Not yet',
   financialYear:    initialFinancialYear,
-  dataSource:       lastUploadMeta?.fileName ? `SAP upload - ${lastUploadMeta.fileName}` : 'No SAP upload loaded',
+  dataSource:       lastUploadMeta?.fileName || (lastUploadMeta ? 'SAP data' : 'No SAP data loaded'),
 
   // Company codes the logged-in user has access to (admins: all of them),
   // and which one is currently selected for dashboard/issues/reports views.

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import toast from 'react-hot-toast'
 import { Users, ShieldCheck, Plus, X, Pencil, Search, RotateCcw, Trash2, Plug } from 'lucide-react'
@@ -29,7 +30,12 @@ export default function Settings() {
   // Accountants only pull SAP data (for their own company codes).
   const TABS = isAdmin ? ALL_TABS : ALL_TABS.filter((t) => t.id === 'sapApi')
 
-  const [activeTab, setActiveTab] = useState(isAdmin ? 'users' : 'sapApi')
+  // A link can open a tab directly, e.g. /settings?tab=sapApi from TDS Analysis.
+  const [searchParams] = useSearchParams()
+  const requestedTab = searchParams.get('tab')
+  const [activeTab, setActiveTab] = useState(
+    TABS.some((t) => t.id === requestedTab) ? requestedTab : (isAdmin ? 'users' : 'sapApi'),
+  )
 
   // --- Real backend-driven user management state ---
   const [users, setUsers] = useState([])

@@ -580,7 +580,7 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
     let cancelled = false
     uploadRowsService.getSummary(JSON.parse(serverParamsKey))
       .then((data) => { if (!cancelled) setServerSummary(data) })
-      .catch((err) => { if (!cancelled) setServerError(err.message || 'Could not load this upload') })
+      .catch((err) => { if (!cancelled) setServerError(err.message || 'Could not load the latest analysis') })
     return () => { cancelled = true }
   }, [serverMode, serverParamsKey])
   useEffect(() => {
@@ -590,7 +590,7 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
     setServerError('')
     uploadRowsService.getPage(JSON.parse(serverParamsKey), { view: validationView, tab: categoryTab, page: serverPageNo, pageSize: TABLE_PAGE_SIZE })
       .then((data) => { if (!cancelled) setServerPage(data) })
-      .catch((err) => { if (!cancelled) setServerError(err.message || 'Could not load this upload') })
+      .catch((err) => { if (!cancelled) setServerError(err.message || 'Could not load the latest analysis') })
       .finally(() => { if (!cancelled) setServerLoading(false) })
     return () => { cancelled = true }
   }, [serverMode, serverParamsKey, validationView, categoryTab, serverPageNo])
@@ -1578,7 +1578,7 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
             <button
               className="issues-summary-card-clickarea"
               type="button"
-              title="Rows whose issue was resolved by a correction or reversal (this upload or an earlier one). See Correction Center."
+              title="Rows whose issue was resolved by a correction or reversal (this analysis or an earlier one). See Correction Center."
               onClick={() => setValidationView('corrected')}
             >
               <CheckCheck size={16} />
@@ -1621,7 +1621,7 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
           {serverMode && serverError ? `${serverError} · ` : ''}
           {`Showing ${tableRowTotal.toLocaleString()} ${VIEW_LABELS[validationView] || 'rows'} row${tableRowTotal === 1 ? '' : 's'}`}
           {hasReportCategories && categoryTab ? ` · ${ISSUE_TAB_LABELS.get(categoryTab)}` : ''}
-          {dataSource === 'upload' ? ' from SAP upload' : ' awaiting SAP upload'}
+          {dataSource === 'upload' ? ' from SAP analysis' : ' awaiting SAP analysis'}
         </div>
         <DataTable
           key={`validation-table-${validationView}-${categoryTab}`}

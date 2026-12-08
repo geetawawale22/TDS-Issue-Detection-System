@@ -320,7 +320,7 @@ export default function ThresholdMonitoring() {
     if (!data.length) {
       return (
         <div className="data-table-empty" style={{ height, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          No active LDC certificates for the vendors in this upload
+          No active LDC certificates for the vendors in the latest analysis
         </div>
       )
     }
@@ -572,7 +572,7 @@ export default function ThresholdMonitoring() {
           </tbody>
         </table>
         {p.certificates.some((c) => !c.vendors?.length) && (
-          <div className="ldc-vendor-empty">Re-upload the SAP file to see every vendor code under each certificate.</div>
+          <div className="ldc-vendor-empty">Run the TDS analysis again to see every vendor code under each certificate.</div>
         )}
       </div>
     )
@@ -658,7 +658,7 @@ export default function ThresholdMonitoring() {
           <div className="kpi-card">
             <div className="kpi-icon-row"><span className="kpi-label">LDC Certificates Used</span><div className="kpi-icon-box info"><BadgePercent size={14} /></div></div>
             <span className="kpi-value">{currentLdcUtilization.length}</span>
-            <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>From latest SAP upload</span>
+            <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>From latest SAP analysis</span>
           </div>
           <div className="kpi-card">
             <div className="kpi-icon-row"><span className="kpi-label">LDC Warnings</span><div className="kpi-icon-box warning"><Gauge size={14} /></div></div>
@@ -725,7 +725,7 @@ export default function ThresholdMonitoring() {
           expandedRowKey={expandedLdcKey}
           onRowClick={(row) => setExpandedLdcKey((key) => (key === row.id ? null : row.id))}
           renderExpandedRow={renderLdcPan}
-          emptyState={<div className="data-table-empty">No LDC utilization found in the latest SAP upload</div>}
+          emptyState={<div className="data-table-empty">No LDC utilization found in the latest SAP analysis</div>}
         />
       </div>
     </div>

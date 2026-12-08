@@ -153,7 +153,7 @@ export default function Dashboard() {
   const chartDefinitions = {
     issuesType: {
       title: 'Issues by Type',
-      subtitle: usesTrackedIssues ? 'All runs · open and resolved' : isLive ? 'From latest SAP upload' : 'Distribution by issue type',
+      subtitle: usesTrackedIssues ? 'All runs · open and resolved' : isLive ? 'From latest SAP analysis' : 'Distribution by issue type',
       render: (props = {}) => <IssuesByTypeChart {...props} onBarClick={(row) => navigateToIssues({ type: row.type })} />,
     },
     sectionHealth: {
@@ -201,7 +201,7 @@ export default function Dashboard() {
   const kpis = [
     {
       label: 'Transactions',
-      note: ledgerCounts ? 'All runs' : usesTrackedIssues ? 'Latest file' : null,
+      note: ledgerCounts ? 'All runs' : usesTrackedIssues ? 'Latest analysis' : null,
       value: Number(transactionsValue).toLocaleString('en-IN'),
       icon: Activity,
       tone: 'default',
@@ -251,7 +251,7 @@ export default function Dashboard() {
       filter: 'deducted',
       icon: BadgeCheck,
       tone: 'success',
-      description: ledgerCounts ? 'All runs · rows with TDS amount' : usesTrackedIssues ? 'Latest file · rows with TDS amount' : 'Rows with TDS amount',
+      description: ledgerCounts ? 'All runs · rows with TDS amount' : usesTrackedIssues ? 'Latest analysis · rows with TDS amount' : 'Rows with TDS amount',
     },
     {
       label: 'TDS Not Deducted',
@@ -259,7 +259,7 @@ export default function Dashboard() {
       filter: 'not_deducted',
       icon: BadgeX,
       tone: 'danger',
-      description: ledgerCounts ? 'All runs · rows with no TDS amount' : usesTrackedIssues ? 'Latest file · rows with no TDS amount' : 'Rows with no TDS amount',
+      description: ledgerCounts ? 'All runs · rows with no TDS amount' : usesTrackedIssues ? 'Latest analysis · rows with no TDS amount' : 'Rows with no TDS amount',
     },
   ]
 
@@ -282,8 +282,8 @@ export default function Dashboard() {
                 ? (ledgerCounts
                   ? 'Issues and transactions from every run, each counted once.'
                   : usesTrackedIssues
-                    ? 'Issues from every run (each counted once); transaction counts from your latest SAP upload.'
-                    : 'Showing compliance metrics from your latest SAP upload.')
+                    ? 'Issues from every run (each counted once); transaction counts from your latest SAP analysis.'
+                    : 'Showing compliance metrics from your latest SAP analysis.')
                 : 'Compliance tracking for your organization'}
             </p>
           </div>

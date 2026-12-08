@@ -684,15 +684,3 @@ def import_certificate_frame(frame: pd.DataFrame, db: Session) -> dict[str, Any]
         "issues": issue_rows,
         "certificates": certificate_rows,
     }
-
-
-@router.post("/upload-certificates")
-async def upload_ldc_certificates(
-    file: UploadFile = File(...),
-    current_user: User = Depends(require_admin),
-    db: Session = Depends(get_db),
-):
-    """Validate and upsert LDC certificate master rows."""
-    del current_user
-    frame = await _read_frame(file)
-    return import_certificate_frame(frame, db)

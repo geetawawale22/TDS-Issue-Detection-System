@@ -152,8 +152,8 @@ export default function Reports() {
     const fileBase = (fileName || 'report').replace(/\.[^.]+$/, '')
     const dataPeriod = periodOf(issues)
     const period = !isLive
-      ? 'Awaiting SAP upload'
-      : dataPeriod || (fileName ? `SAP - ${fileName}` : 'Latest SAP upload')
+      ? 'Awaiting SAP analysis'
+      : dataPeriod || (fileName ? `SAP - ${fileName}` : 'Latest SAP analysis')
     const savedPeriod = (saved, none) => (saved.loading
       ? 'Loading saved data…'
       : `${dateSpan(saved.data?.dateFrom, saved.data?.dateTo) || none} · all runs`)

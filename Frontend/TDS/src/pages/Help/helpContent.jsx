@@ -28,11 +28,8 @@ export const HELP_SECTIONS = [
             <strong>Choose your company and financial year</strong> in the top bar. Every page shows data for that choice.
           </li>
           <li>
-            <strong>Bring in SAP data</strong>, in one of two ways:
-            <ul>
-              <li><em>From SAP directly:</em> Settings → SAP Data API → <em>Vendor line items</em> → set the posting date range → <em>Preview</em> → <em>Run TDS analysis</em>.</li>
-              <li><em>From a file:</em> TDS Analysis → <em>Upload</em> a CSV or Excel extract from SAP → <em>Analyse</em>.</li>
-            </ul>
+            <strong>Bring in SAP data</strong>: Settings → SAP Data API → <em>Vendor line items</em> → set the posting
+            date range → <em>Preview</em> → <em>Run TDS analysis</em>. All data comes straight from SAP; there is no file upload.
           </li>
           <li><strong>See the overview</strong> on the Dashboard: how many issues, how serious, which sections and vendors.</li>
           <li><strong>Review the issues</strong> on TDS Analysis. Open an issue with <em>Review</em> to see what was expected and what SAP shows.</li>
@@ -96,17 +93,14 @@ export const HELP_SECTIONS = [
     icon: GitBranch,
     body: () => (
       <>
-        <p>Where SAP data is analysed and every issue can be looked at in detail.</p>
-        <h3>Analysing a file</h3>
-        <ol>
-          <li>Pick the company code (or all) in the bar at the top of the page.</li>
-          <li>Click <em>Upload</em> and choose one or more SAP extracts (CSV or Excel). Several files are combined, so invoices in one file and payments in another still match up.</li>
-          <li>Click <em>Analyse</em>. When it finishes, every page shows the new results.</li>
-        </ol>
+        <p>
+          Where the results of each analysis can be looked at in detail. The data comes from Settings → SAP Data API →
+          <em> Run TDS analysis</em>; when an analysis finishes, every page shows the new results.
+        </p>
         <h3>Tabs</h3>
         <ul>
           <li><strong>Document Ledger</strong>: SAP lines grouped by clearing or reference document across days. <em>Balanced</em> groups are settled, <em>Open items</em> have no clearing document yet, <em>Issue groups</em> contain an open issue.</li>
-          <li><strong>Issues · This Upload</strong>: every row of the latest analysed data with its result: properly deducted, not applicable, issue, or not enough data to check. Each summary card filters the table and has its own CSV download.</li>
+          <li><strong>Issues · Latest Analysis</strong>: every row of the latest analysed data with its result: properly deducted, not applicable, issue, or not enough data to check. Each summary card filters the table and has its own CSV download.</li>
           <li><strong>Open Issues · All Runs</strong>: every issue still open across all runs, with corrected and resolved issues one click away.</li>
           <li><strong>GL Ledger</strong>: totals per GL account. Click a GL to see its transactions and issues, and download them.</li>
         </ul>
@@ -180,13 +174,10 @@ export const HELP_SECTIONS = [
       <>
         <p>The saved list of Lower Deduction Certificates (Section 197) that the analysis uses to decide the right TDS rate.</p>
         <h3>Adding certificates</h3>
-        <ul>
-          {isAdmin && <li><em>Upload LDC File</em> (CSV or Excel). The required columns are listed on the page.</li>}
-          <li>From SAP: Settings → SAP Data API → <em>Exemption / LDC master</em> → <em>Preview</em> → <em>Save to LDC Master</em>.</li>
-        </ul>
+        <p>Settings → SAP Data API → <em>Exemption / LDC master</em> → <em>Preview</em> → <em>Save to LDC Master</em>. New certificates are added and changed ones updated.</p>
         <h3>What you see</h3>
         <ul>
-          <li><strong>Cards</strong>: Certificate Records, Unique PANs, Active Certificates, LDC Upload Issues and Expiring in 30 Days. Click a card to filter the table.</li>
+          <li><strong>Cards</strong>: Certificate Records, Unique PANs, Active Certificates, LDC Data Issues and Expiring in 30 Days. Click a card to filter the table.</li>
           <li><strong>Table</strong>: each certificate with its section, exemption rate, limit, validity, status and any problem found in it. Export to CSV or Excel.</li>
         </ul>
         {!isAdmin && <Note>You see the certificates of your own company codes.</Note>}
@@ -256,7 +247,7 @@ export const HELP_SECTIONS = [
             </ul>
             <h3>Roles</h3>
             <ul>
-              <li><strong>Admin</strong>: everything, including users, LDC and vendor master uploads, and approving corrections.</li>
+              <li><strong>Admin</strong>: everything, including managing users and approving corrections.</li>
               <li><strong>Accountant</strong>: dashboards, issues, reports and SAP data for their assigned company codes only.</li>
             </ul>
           </>
@@ -310,7 +301,7 @@ export const HELP_SECTIONS = [
         <dt>Inoperative PAN</dt><dd>A PAN that exists but is not active, e.g. not linked with Aadhaar. Treated like a missing PAN.</dd>
         <dt>Form 15G / 15H</dt><dd>Declarations that no TDS should be deducted; deducting TDS anyway is flagged.</dd>
         <dt>Threshold</dt><dd>The amount below which TDS is not required for a section. Once a vendor’s payments cross it, TDS applies.</dd>
-        <dt>Run</dt><dd>One analysis of SAP data (a file upload or an SAP pull). Results from all runs are kept.</dd>
+        <dt>Run</dt><dd>One analysis of SAP data pulled through the SAP Data API. Results from all runs are kept.</dd>
         <dt>Open / Resolved issue</dt><dd>Open: still needs action. Resolved: reversed or corrected in SAP, or matched and approved. Partly corrected: some, not all, of the shortfall was fixed.</dd>
         <dt>Severity</dt><dd>High: act on it first. Medium: needs review. Low: informational only, shown only when asked for.</dd>
         <dt>Document group</dt><dd>An invoice and the SAP documents linked to it (payment, clearing, reversal), followed across days.</dd>
@@ -329,8 +320,8 @@ export const HELP_SECTIONS = [
         <h3>Why are there fewer transactions than SAP rows?</h3>
         <p>SAP sends one row per withholding-tax type on a line item. The app joins those rows back into one transaction, so the count drops.</p>
 
-        <h3>Why don’t the Dashboard and “Issues · This Upload” show the same numbers?</h3>
-        <p>The Dashboard counts every saved run, each issue once. “Issues · This Upload” shows only the latest analysed data.</p>
+        <h3>Why don’t the Dashboard and “Issues · Latest Analysis” show the same numbers?</h3>
+        <p>The Dashboard counts every saved run, each issue once. “Issues · Latest Analysis” shows only the latest analysed data.</p>
 
         <h3>I corrected an entry in SAP, but the issue is still open.</h3>
         <p>
@@ -339,7 +330,7 @@ export const HELP_SECTIONS = [
         </p>
 
         <h3>Threshold Monitoring or PAN Verification is empty.</h3>
-        <p>These pages show the latest data analysed in this browser. Run an analysis first (TDS Analysis or Settings → SAP Data API).</p>
+        <p>These pages show the latest data analysed in this browser. Run an analysis first (Settings → SAP Data API → Run TDS analysis).</p>
 
         <h3>I can’t see a company code.</h3>
         <p>You only see the company codes assigned to you. Ask your administrator to add access.</p>
