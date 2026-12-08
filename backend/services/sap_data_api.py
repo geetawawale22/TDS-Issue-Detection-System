@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -243,3 +244,50 @@ def _total(meta: dict[str, Any]) -> int | None:
             except (TypeError, ValueError):
                 return None
     return None
+
+
+# ---------------------------------------------------------------- company scope
+
+COMPANY_COLUMN = "Company_Code"
+_COMPANY_CODE = re.compile(r"^[A-Za-z0-9]{1,10}$")
+
+
+def scoped_conditions(other_conditions: str, codes: list[str]) -> str:
+    """``other_conditions`` limited to the company codes ``codes``.
+
+    The condition text comes from the browser, so a crafted one could still
+    reach other rows: callers also keep only the rows in ``codes`` after
+    fetching (rows_in_companies). This clause makes SAP send the right rows
+    (and totals) in the first place.
+    """
+    safe = [code for code in codes if _COMPANY_CODE.match(code)]
+    if not safe:
+        raise ValueError("No valid company code to limit the pull to.")
+    quoted = ", ".join("'" + code + "'" for code in safe)
+    clause = f"{COMPANY_COLUMN} IN ({quoted})"
+    other_conditions = other_conditions.strip()
+    return f"{clause} AND ({other_conditions})" if other_conditions else clause
+
+
+def _company_text(value: Any) -> str:
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return "" if value is None else str(value).strip()
+
+
+def rows_in_companies(rows: list[dict[str, Any]], codes: list[str] | tuple[str, ...]) -> list[dict[str, Any]]:
+    """The rows whose company code is one of ``codes`` (a row without one is dropped)."""
+    from ingestion.sap_translator import _field_lookup_keys
+
+    allowed = set(codes)
+    columns_by_layout: dict[tuple, tuple] = {}
+    kept = []
+    for row in rows:
+        layout = tuple(row)
+        columns = columns_by_layout.get(layout)
+        if columns is None:
+            columns = columns_by_layout[layout] = _field_lookup_keys(layout, "company_code")
+        code = next((_company_text(row[name]) for name in columns if _company_text(row.get(name))), "")
+        if code in allowed:
+            kept.append(row)
+    return kept

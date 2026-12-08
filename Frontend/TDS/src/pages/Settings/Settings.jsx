@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Building2, Users, ShieldCheck, Database, RefreshCw, Bell, History, Plus, X, Pencil, Search, RotateCcw, Trash2, Plug } from 'lucide-react'
+import { Users, ShieldCheck, RefreshCw, Bell, Plus, X, Pencil, Search, RotateCcw, Trash2, Plug } from 'lucide-react'
 import StatusBadge from '@/components/Common/StatusBadge'
 import { useAuth } from '@/context/AuthContext'
 import adminService from '@/services/adminService'
@@ -12,28 +12,17 @@ import './Settings.css'
 import SapDataApiPanel from './SapDataApiPanel'
 
 const ALL_TABS = [
-  { id: 'organization', label: 'Organization', icon: Building2 },
-  { id: 'users',        label: 'Users',        icon: Users,       adminOnly: true },
-  { id: 'roles',        label: 'Roles',        icon: ShieldCheck, adminOnly: true },
-  { id: 'gcp',          label: 'GCP Config',   icon: Database },
-  { id: 'sapApi',       label: 'SAP Data API', icon: Plug,        adminOnly: true },
+  { id: 'users',        label: 'Users',        icon: Users },
+  { id: 'roles',        label: 'Roles',        icon: ShieldCheck },
+  { id: 'sapApi',       label: 'SAP Data API', icon: Plug },
   { id: 'sync',         label: 'Sync',         icon: RefreshCw },
   { id: 'notifications',label: 'Notifications',icon: Bell },
-  { id: 'audit',        label: 'Audit Logs',   icon: History },
 ]
 
 const ROLE_DESCRIPTIONS = {
   admin:      'Full access — manage users, assign company-code access, and see every module.',
   accountant: 'Can view dashboards, issues, and reports only for the company codes they\u2019ve been assigned.',
 }
-
-const auditLogs = [
-  { actor: 'Anita Rao',   action: 'Approved correction COR-03112',           time: '12 min ago' },
-  { actor: 'Karthik Iyer',action: 'Rejected correction COR-03098',           time: '1 hour ago' },
-  { actor: 'System',      action: 'Sync completed — 1,204 new transactions', time: '3 hours ago' },
-  { actor: 'Priya Menon', action: 'Generated Monthly Compliance Report',      time: '6 hours ago' },
-  { actor: 'Suresh Nair', action: 'Logged in from new device',               time: '1 day ago'   },
-]
 
 function Toggle({ defaultChecked }) {
   const [on, setOn] = useState(defaultChecked ?? false)
@@ -64,9 +53,10 @@ function ToggleRow({ label, desc, defaultChecked }) {
 export default function Settings() {
   const { user } = useAuth()
   const isAdmin = user?.role === 'admin'
-  const TABS = ALL_TABS.filter((t) => !t.adminOnly || isAdmin)
+  // Accountants only pull SAP data (for their own company codes).
+  const TABS = isAdmin ? ALL_TABS : ALL_TABS.filter((t) => t.id === 'sapApi')
 
-  const [activeTab, setActiveTab] = useState(isAdmin ? 'organization' : 'organization')
+  const [activeTab, setActiveTab] = useState(isAdmin ? 'users' : 'sapApi')
   const [syncFreq, setSyncFreq] = useState('hourly')
 
   // --- Real backend-driven user management state ---
@@ -225,32 +215,6 @@ export default function Settings() {
 
       {/* Tab content */}
       <div className="settings-content">
-        {activeTab === 'organization' && (
-          <div className="settings-card" style={{ maxWidth: 480 }}>
-            <h3 className="settings-card-title">Organization Settings</h3>
-            {[
-              { label: 'Organization name', value: 'Meridian Holdings Pvt Ltd' },
-              { label: 'PAN',               value: 'AAACM1234A' },
-              { label: 'TAN',               value: 'MUMM12345A' },
-            ].map(({ label, value }) => (
-              <div key={label} className="settings-field-row">
-                <label className="settings-field-label">{label}</label>
-                <input className="settings-input" defaultValue={value} />
-              </div>
-            ))}
-            <div className="settings-field-row">
-              <label className="settings-field-label">Financial year</label>
-              <select className="filter-select">
-                <option value="2025-26">FY 2025-26</option>
-                <option value="2024-25">FY 2024-25</option>
-              </select>
-            </div>
-            <div style={{ marginTop: 16 }}>
-              <button className="btn btn-primary">Save Changes</button>
-            </div>
-          </div>
-        )}
-
         {activeTab === 'users' && isAdmin && (
           <div className="table-card" style={{ maxWidth: 720 }}>
             <div className="table-card-header">
@@ -376,34 +340,7 @@ export default function Settings() {
           </div>
         )}
 
-        {activeTab === 'gcp' && (
-          <div className="settings-card" style={{ maxWidth: 480 }}>
-            <h3 className="settings-card-title">GCP Configuration</h3>
-            <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 12 }}>Connection details for your Google Cloud Platform data source.</p>
-            <div className="settings-gcp-status">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Database size={15} style={{ color: 'var(--color-success)' }} />
-                <span style={{ fontSize: 12.5, fontWeight: 500 }}>Connection Active</span>
-              </div>
-              <StatusBadge label="Connected" tone="success" />
-            </div>
-            {[
-              { label: 'Project ID',       value: 'finance-prod',                                    disabled: false },
-              { label: 'Dataset',          value: 'finance-prod.tds.transactions',                   disabled: false },
-              { label: 'Service account',  value: 'tds-sync@finance-prod.iam.gserviceaccount.com',   disabled: true  },
-            ].map(({ label, value, disabled }) => (
-              <div key={label} className="settings-field-row">
-                <label className="settings-field-label">{label}</label>
-                <input className="settings-input" defaultValue={value} disabled={disabled} />
-              </div>
-            ))}
-            <div style={{ marginTop: 16 }}>
-              <button className="btn btn-outline">Test Connection</button>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'sapApi' && isAdmin && <SapDataApiPanel />}
+        {activeTab === 'sapApi' && <SapDataApiPanel />}
 
         {activeTab === 'sync' && (
           <div className="settings-card" style={{ maxWidth: 480 }}>
@@ -436,28 +373,6 @@ export default function Settings() {
               <ToggleRow label="Correction approvals needed" desc="Notify reviewers when corrections are pending"           defaultChecked />
               <ToggleRow label="Weekly summary digest"       desc="A weekly email summarising compliance health"            defaultChecked />
             </div>
-          </div>
-        )}
-
-        {activeTab === 'audit' && (
-          <div className="table-card" style={{ maxWidth: 640 }}>
-            <div className="table-card-header">
-              <div className="table-card-title">Audit Logs</div>
-            </div>
-            {auditLogs.map((log, i) => (
-              <div key={i} className="settings-audit-row">
-                <div className="settings-audit-icon">
-                  <History size={14} style={{ color: 'var(--color-primary)' }} />
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ fontSize: 12.5 }}>
-                    <strong>{log.actor}</strong>
-                    <span style={{ color: 'var(--color-text-muted)' }}> — {log.action}</span>
-                  </span>
-                </div>
-                <span className="font-mono" style={{ fontSize: 11.5, color: 'var(--color-text-muted)', flexShrink: 0 }}>{log.time}</span>
-              </div>
-            ))}
           </div>
         )}
       </div>

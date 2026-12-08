@@ -229,12 +229,20 @@ export default function SapDataApiPanel() {
   const dispatch = useDispatch()
   const navigate = useNavigate()
   const { availableCompanyCodes, selectedCompanyCode } = useSelector((s) => s.app)
+  // Accountants: only the two known views, only their own company codes.
+  const isAdmin = useSelector((s) => s.auth.user?.role === 'admin')
+  // "All company codes" means all of the user's own; with one code there is nothing to choose.
+  const allowAllCompanies = availableCompanyCodes.length !== 1
   const [saved] = useState(readSavedForm)
   const [config, setConfig] = useState(null)
-  const [table, setTable] = useState(() => (saved.table === OTHER_TABLE || TABLES[saved.table] ? saved.table : 'ZAPI_TDS_VENDOR_ITEMS'))
+  const [table, setTable] = useState(() => (
+    (saved.table === OTHER_TABLE && isAdmin) || TABLES[saved.table] ? saved.table : 'ZAPI_TDS_VENDOR_ITEMS'
+  ))
   const [customTable, setCustomTable] = useState(() => (typeof saved.customTable === 'string' ? saved.customTable : ''))
   const [companyCode, setCompanyCode] = useState(() => (
-    saved.companyCode === '' || availableCompanyCodes.includes(saved.companyCode) ? saved.companyCode : selectedCompanyCode ?? ''
+    (saved.companyCode === '' && allowAllCompanies) || availableCompanyCodes.includes(saved.companyCode)
+      ? saved.companyCode
+      : selectedCompanyCode ?? ''
   ))
   // Each view keeps its own filters, so switching views and back restores them.
   const [filtersByTable, setFiltersByTable] = useState(() => Object.fromEntries(
@@ -540,14 +548,16 @@ export default function SapDataApiPanel() {
               </button>
             )
           })}
-          <button type="button" role="tab" aria-selected={table === OTHER_TABLE}
-            className={`sap-api-source${table === OTHER_TABLE ? ' is-active' : ''}`} onClick={() => changeTable(OTHER_TABLE)}>
-            <Table2 size={16} />
-            <span>
-              <strong>Other view</strong>
-              <small>Preview only</small>
-            </span>
-          </button>
+          {isAdmin && (
+            <button type="button" role="tab" aria-selected={table === OTHER_TABLE}
+              className={`sap-api-source${table === OTHER_TABLE ? ' is-active' : ''}`} onClick={() => changeTable(OTHER_TABLE)}>
+              <Table2 size={16} />
+              <span>
+                <strong>Other view</strong>
+                <small>Preview only</small>
+              </span>
+            </button>
+          )}
         </div>
 
         <form onSubmit={preview}>
@@ -561,7 +571,7 @@ export default function SapDataApiPanel() {
             <label className="sap-api-field">
               <span>Company code</span>
               <select className="sap-api-control" value={companyCode} onChange={(e) => setCompanyCode(e.target.value)}>
-                <option value="">All company codes</option>
+                {allowAllCompanies && <option value="">All company codes</option>}
                 {availableCompanyCodes.map((code) => <option key={code} value={code}>{code}</option>)}
               </select>
             </label>

@@ -13,24 +13,22 @@ Work through it step by step; tick items as they are done.
 - [ ] Serve the built `dist/` for UAT, not `vite dev` (much slower with large SAP pulls).
 
 ### Data between users on a shared browser
-- [ ] Logout clears only the token (`src/context/AuthContext.jsx` `logout`). The last upload stays in Redux, localStorage (`tds_last_upload_results`, `tds_ldc_utilization_results`) and IndexedDB (`tds_upload_cache`), so the next user on that browser can see it.
+- [x] Logout clears only the token (`src/context/AuthContext.jsx` `logout`). The last upload stays in Redux, localStorage (`tds_last_upload_results`, `tds_ldc_utilization_results`) and IndexedDB (`tds_upload_cache`), so the next user on that browser can see it. Fixed 2026-12-07 (`src/utils/clearUserData.js`): sign-out removes every `tds_` / `tds.` key and the IndexedDB copy, then reloads to `/login`; session expiry keeps the copy for the same user, and a sign-in by a different user clears it (and reloads) first.
 
 ### Accountant role
 - [x] Accountants log in with an empty company-code list (`src/services/authService.js:33`), so the navbar company selector is hidden and an accountant with 2+ codes cannot switch. Fixed 2026-12-07: codes loaded from `/auth/me` at login and on app open; default selection = the one code, or "All" (admin: 1001/1079/1081).
-- [ ] Company-code access, next steps: (2) accountants see only the SAP Data API tab in Settings (Vendor line items + LDC master, own codes); (3) backend SAP API open to accountants, server adds `Company_Code IN (own codes)` to preview / download / analyse / LDC import, rejects other views, jobs visible per user; (4) LDC certificate list scoped by company, LDC / vendor master Excel upload admin-only.
+- [x] Company-code access, all four steps done 2026-12-07: (2) accountants see only the SAP Data API tab in Settings (Vendor line items + LDC master, own codes); (3, done 2026-12-07) backend SAP API open to accountants, server adds `Company_Code IN (own codes)` to preview / download / analyse / LDC import, rejects other views, jobs visible per user, admin "All" = configured codes; (4) LDC certificate list scoped by company (certificates without a company code: admin only), LDC / vendor master Excel upload admin-only.
+- [ ] (Backend) `POST /issues/upload-case-sources` (temporary two-file case builder, still called by the frontend) ignores company codes entirely. Scope it or remove it.
 
 ## 2. Fake / placeholder UI testers will see
 - [x] Navbar (`src/components/Navbar/Navbar.jsx:82-91`): Search, Refresh, Bell do nothing; bell always shows "3". (removed)
 - [x] Dashboard (`src/pages/Dashboard/Dashboard.jsx:289`): "Sync Data" button does nothing. (removed 2026-12-07)
 - [x] Login (`src/pages/Login/Login.jsx`): "Continue with Google Workspace" does nothing. (removed with its "or" divider and CSS, 2026-12-07)
-- [ ] Login: "Remember me for 30 days" is wrong (JWT expires after 8 h by default).
-- [ ] Settings (`src/pages/Settings/Settings.jsx`), shown to every role, none of it real:
-  - Organization: fake name/PAN/TAN ("Meridian Holdings", `AAACM1234A`), fixed FY list, Save does nothing.
-  - GCP Config: always "Connected", fake project/service account, Test Connection does nothing.
-  - Sync / Notifications: switches and Save not wired.
-  - Audit Logs: made-up people and times.
-- [ ] `src/redux/slices/appSlice.js`: unused `workspaceName: 'Meridian Holdings Pvt Ltd'`.
-- [ ] `index.html` points to `/shield.svg` but there is no `public/` folder (missing favicon).
+- [x] Login: "Remember me for 30 days" is wrong (JWT expires after 8 h by default). Relabelled "Keep me signed in on this browser" (2026-12-07).
+- [x] Settings (`src/pages/Settings/Settings.jsx`): Organization, GCP Config and Audit Logs tabs removed (2026-12-07); admin opens on Users, accountants see only SAP Data API.
+  - [ ] Sync / Notifications: kept on purpose for now; switches and Save not wired. Decide: wire up or label as "coming soon" before UAT.
+- [x] `src/redux/slices/appSlice.js`: unused `workspaceName: 'Meridian Holdings Pvt Ltd'`. Removed.
+- [x] `index.html` points to `/shield.svg` but there is no `public/` folder (missing favicon). Added `public/shield.svg`.
 
 ## 3. Dead code cleanup (done 2026-12-04; build passes, ~1,260 lines removed)
 - [x] Unimported files: `pages/IssueReview/` (jsx + css), `components/Common/Timeline.jsx` (+ its CSS in `Common.css`), charts `ComplianceHealthChart`, `IssuesBySectionChart`, `MonthlyComparisonChart`, `ThresholdConsumptionChart`, `VendorMonthlyChart`.

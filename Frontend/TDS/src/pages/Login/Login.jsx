@@ -1,8 +1,10 @@
-import { useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import toast from 'react-hot-toast'
 import { Eye, EyeOff, AlertCircle } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { isValidEmail } from '@/utils/utils'
+import { MESSAGES } from '@/utils/messages'
 import mahindraLogo from '@/assets/mahindra-logo.png'
 import './Login.css'
 
@@ -17,7 +19,17 @@ function validate(values) {
 export default function Login() {
   const { login, isLoading, error: authError } = useAuth()
   const location = useLocation()
-  const sessionExpired = new URLSearchParams(location.search).get('reason') === 'session_expired'
+  const navigate = useNavigate()
+  const reason = new URLSearchParams(location.search).get('reason')
+  const sessionExpired = reason === 'session_expired'
+
+  // Sign-out reloads the page (to empty everything held in memory), so its
+  // message is shown here; the reason is then dropped from the address.
+  useEffect(() => {
+    if (reason !== 'signed_out') return
+    toast.success(MESSAGES.LOGOUT_SUCCESS, { id: 'signed-out' })
+    navigate('/login', { replace: true })
+  }, [reason, navigate])
 
   const [values, setValues] = useState({ email: '', password: '', rememberMe: true })
   const [errors, setErrors] = useState({})
@@ -134,7 +146,8 @@ export default function Login() {
                 onChange={(e) => handleChange('rememberMe', e.target.checked)}
                 className="form-checkbox"
               />
-              <span>Remember me for 30 days</span>
+              {/* Checked: the sign-in survives closing the browser (until it expires, 8 h by default). */}
+              <span>Keep me signed in on this browser</span>
             </label>
 
             <button type="submit" className="auth-submit-btn" disabled={isLoading}>

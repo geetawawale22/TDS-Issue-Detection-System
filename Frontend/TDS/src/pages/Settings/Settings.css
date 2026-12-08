@@ -198,42 +198,6 @@
   margin-top: 10px;
 }
 
-/* ── GCP Status ───────────────────────────────────────── */
-.settings-gcp-status {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  background: var(--color-success-bg);
-  border: 1px solid var(--color-success-border);
-  border-radius: 10px;
-  margin-bottom: 14px;
-}
-
-/* ── Audit Rows ───────────────────────────────────────── */
-.settings-audit-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--color-border-light);
-  transition: background 150ms;
-}
-
-.settings-audit-row:last-child { border-bottom: none; }
-.settings-audit-row:hover { background: #FAFAFA; }
-
-.settings-audit-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--color-primary-50);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
 /* ── Company codes ────────────────────────────────────── */
 .settings-user-codes {
   display: flex;

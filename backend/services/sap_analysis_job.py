@@ -87,6 +87,8 @@ class AnalysisJob:
     other_conditions: str
     company_code: str
     include_informational: bool
+    # Company codes the pull is limited to (None: not limited, an admin's other view).
+    allowed_codes: tuple[str, ...] | None = None
     status: str = "queued"
     stage: str = "Waiting to start"
     pages_fetched: int = 0
@@ -136,7 +138,10 @@ _lock = threading.Lock()
 _KEEP_FINISHED = 5
 
 
-def start_job(user: User, *, table: str, other_conditions: str, company_code: str, include_informational: bool) -> AnalysisJob:
+def start_job(
+    user: User, *, table: str, other_conditions: str, company_code: str, include_informational: bool,
+    allowed_codes: list[str] | None = None,
+) -> AnalysisJob:
     """Queue a pull and start it in the background. One at a time: raises JobBusy."""
     with _lock:
         running = next((job for job in _jobs.values() if job.status in ACTIVE), None)
@@ -150,18 +155,25 @@ def start_job(user: User, *, table: str, other_conditions: str, company_code: st
         job = AnalysisJob(
             id=uuid4().hex, user_id=user.id, table=table, other_conditions=other_conditions,
             company_code=company_code, include_informational=include_informational,
+            allowed_codes=None if allowed_codes is None else tuple(allowed_codes),
         )
         _jobs[job.id] = job
     threading.Thread(target=_run, args=(job,), name=f"sap-analysis-{job.id[:8]}", daemon=True).start()
     return job
 
 
-def get_job(job_id: str) -> AnalysisJob | None:
-    return _jobs.get(job_id)
+def get_job(job_id: str, user: User) -> AnalysisJob | None:
+    """The job, if ``user`` may see it: an admin sees every job, others their own."""
+    job = _jobs.get(job_id)
+    return job if job is not None and _visible_to(job, user) else None
 
 
-def latest_job() -> AnalysisJob | None:
-    return max(_jobs.values(), key=lambda job: job.started_at, default=None)
+def latest_job(user: User) -> AnalysisJob | None:
+    return max((job for job in _jobs.values() if _visible_to(job, user)), key=lambda job: job.started_at, default=None)
+
+
+def _visible_to(job: AnalysisJob, user: User) -> bool:
+    return user.role == "admin" or job.user_id == user.id
 
 
 def stop_job(job_id: str) -> AnalysisJob | None:
@@ -245,6 +257,11 @@ def _analyse_pull(job: AnalysisJob, workdir: str) -> None:
     job.status, job.stage = "fetching", "Fetching rows from SAP"
     with open(pages_path, "wb") as out:
         for rows in _fetch_pages(job):
+            if job.allowed_codes is not None:
+                rows = sap_data_api.rows_in_companies(rows, job.allowed_codes)
+                if not rows:
+                    _check_stop(job)
+                    continue
             nodes = array("q", (grouper.add_row(row) for row in rows))
             pickle.dump(rows, out, protocol=pickle.HIGHEST_PROTOCOL)
             page_nodes.append(nodes)
@@ -385,7 +402,9 @@ def _fetch_pages(job: AnalysisJob) -> Iterator[list[dict[str, Any]]]:
     yield from _fetch_by_page_number(job, first, reason)
 
 
-def export_csv(table: str, other_conditions: str, workdir: str) -> tuple[str, int, str | None]:
+def export_csv(
+    table: str, other_conditions: str, workdir: str, allowed_codes: list[str] | None = None,
+) -> tuple[str, int, str | None]:
     """Every row matching the filters as a CSV file in ``workdir`` (Settings ->
     SAP Data API "Download all"). Returns (path, rows, warning).
 
@@ -403,9 +422,13 @@ def export_csv(table: str, other_conditions: str, workdir: str) -> tuple[str, in
     )
     pages_path = os.path.join(workdir, "pages.pkl")
     columns: dict[str, None] = {}
+    written = 0
     try:
         with open(pages_path, "wb") as out:
             for rows in _fetch_pages(job):
+                if allowed_codes is not None:
+                    rows = sap_data_api.rows_in_companies(rows, allowed_codes)
+                written += len(rows)
                 for row in rows:
                     columns.update(dict.fromkeys(row))
                 pickle.dump(rows, out, protocol=pickle.HIGHEST_PROTOCOL)
@@ -425,7 +448,7 @@ def export_csv(table: str, other_conditions: str, workdir: str) -> tuple[str, in
         for rows in _read_pages(pages_path):
             writer.writerows([cell(row.get(name)) for name in columns] for row in rows)
     os.remove(pages_path)
-    return csv_path, job.rows_fetched, job.warning
+    return csv_path, written, job.warning
 
 
 def _is_whole(page) -> bool:

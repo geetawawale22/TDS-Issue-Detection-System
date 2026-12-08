@@ -495,6 +495,7 @@ function validationStatusForIssues(issues = []) {
 
 export default function LDCCompliance() {
   const selectedCompanyCode = useSelector((state) => state.app.selectedCompanyCode)
+  const isAdmin = useSelector((state) => state.auth.user?.role === 'admin')
   const [rows, setRows] = useState(() => ldcPageCache.rows ?? [])
   const [fileName, setFileName] = useState(() => ldcPageCache.fileName)
   const [search, setSearch] = useState(() => ldcPageCache.search)
@@ -862,26 +863,33 @@ export default function LDCCompliance() {
           </div>
           <h1 className="page-title">LDC Compliance</h1>
         </div>
-        <button className="btn btn-primary" type="button" disabled={isUploading} onClick={() => inputRef.current?.click()}>
-          <Upload size={14} />{isUploading ? 'Uploading…' : 'Upload LDC File'}
-        </button>
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".csv,.xlsx,.xls,.xlsm"
-          className="ldc-file-input"
-          onChange={(e) => handleFile(e.target.files?.[0])}
-        />
+        {/* Excel upload is admin-only; accountants pull LDC master from Settings → SAP Data API. */}
+        {isAdmin && (
+          <>
+            <button className="btn btn-primary" type="button" disabled={isUploading} onClick={() => inputRef.current?.click()}>
+              <Upload size={14} />{isUploading ? 'Uploading…' : 'Upload LDC File'}
+            </button>
+            <input
+              ref={inputRef}
+              type="file"
+              accept=".csv,.xlsx,.xls,.xlsm"
+              className="ldc-file-input"
+              onChange={(e) => handleFile(e.target.files?.[0])}
+            />
+          </>
+        )}
       </div>
 
       <div className="ldc-upload-panel">
         <div className="ldc-upload-icon"><FileSpreadsheet size={22} /></div>
         <div className="ldc-upload-copy">
-          <div className="ldc-upload-title">{fileName || 'Upload LDC certificate master'}</div>
+          <div className="ldc-upload-title">{fileName || (isAdmin ? 'Upload LDC certificate master' : 'LDC certificate master')}</div>
           <div className="ldc-upload-sub">
             {uploadResult
               ? uploadSummary({ ...uploadResult, issueRows: visibleStats.issues }, rows.length)
-              : `Required columns: ${REQUIRED_COLUMNS.join(', ')}`}
+              : isAdmin
+                ? `Required columns: ${REQUIRED_COLUMNS.join(', ')}`
+                : 'Certificates of your company codes. Pull new ones from Settings → SAP Data API → Exemption / LDC master.'}
           </div>
         </div>
       </div>

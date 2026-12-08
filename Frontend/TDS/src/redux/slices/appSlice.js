@@ -60,7 +60,6 @@ const initialState = {
   sidebarCollapsed: initialSidebarCollapsed,
   syncStatus:       lastUploadMeta ? 'synced' : 'idle',
   lastSyncTime:     lastUploadMeta ? 'Last upload' : 'Not synced',
-  workspaceName:    'Meridian Holdings Pvt Ltd',
   financialYear:    initialFinancialYear,
   dataSource:       lastUploadMeta?.fileName ? `SAP upload - ${lastUploadMeta.fileName}` : 'No SAP upload loaded',
 

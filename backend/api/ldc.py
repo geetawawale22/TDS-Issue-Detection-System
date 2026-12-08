@@ -13,7 +13,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
-from core.dependencies import get_current_user
+from core.dependencies import get_current_user, get_user_company_codes, require_admin
 from db.database import get_db
 from db.models import LDCCertificateMaster, LDCUploadIssueRow, User, VendorMaster
 from rules.tds_rule_engine import decode_tds_section_string, extract_new_section_reference
@@ -427,7 +427,7 @@ def _validate_certificate(row: dict[str, Any], vendor_pans: set[str]) -> list[st
 @router.post("/upload-vendors")
 async def upload_vendor_master(
     file: UploadFile = File(...),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Upsert vendor master rows from a temporary CSV/XLSX file."""
@@ -476,13 +476,21 @@ def list_ldc_certificates(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Return saved LDC certificates so the frontend survives refresh."""
-    del current_user
-    rows = db.query(LDCCertificateMaster).order_by(
+    """Return saved LDC certificates so the frontend survives refresh.
+
+    An accountant gets only the certificates (and upload issue rows) of his
+    company codes; one without a company code is not shown to him."""
+    certificates = db.query(LDCCertificateMaster)
+    issues = db.query(LDCUploadIssueRow)
+    if current_user.role != "admin":
+        codes = list(get_user_company_codes(current_user, db))
+        certificates = certificates.filter(LDCCertificateMaster.company_code.in_(codes))
+        issues = issues.filter(LDCUploadIssueRow.company_code.in_(codes))
+    rows = certificates.order_by(
         LDCCertificateMaster.vendor_pan,
         LDCCertificateMaster.certificate_number,
     ).all()
-    issue_rows = db.query(LDCUploadIssueRow).order_by(LDCUploadIssueRow.row_number).all()
+    issue_rows = issues.order_by(LDCUploadIssueRow.row_number).all()
     unique_rows = _unique_certificate_rows(rows)
     return {
         "certificates": [
@@ -681,7 +689,7 @@ def import_certificate_frame(frame: pd.DataFrame, db: Session) -> dict[str, Any]
 @router.post("/upload-certificates")
 async def upload_ldc_certificates(
     file: UploadFile = File(...),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Validate and upsert LDC certificate master rows."""

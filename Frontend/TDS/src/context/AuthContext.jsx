@@ -6,7 +6,9 @@ import { setCredentials, clearCredentials, setAuthLoading, setAuthError, updateU
 import {
   setAvailableCompanyCodes, setSelectedCompanyCode, clearCompanyCodes, defaultCompanyCode,
 } from '@/redux/slices/appSlice'
+import { clearUpload } from '@/redux/slices/issuesSlice'
 import authService, { persistSession, clearSession, tokenTtlMs, updateStoredUser } from '@/services/authService'
+import { clearUserData, readDataOwner, writeDataOwner } from '@/utils/clearUserData'
 import { MESSAGES } from '@/utils/messages'
 
 const AuthContext = createContext(null)
@@ -60,6 +62,18 @@ export function AuthProvider({ children }) {
     try {
       const { token, user: loginUser } = await authService.login(payload)
       const rememberMe = payload.rememberMe ?? false
+      // Data another user left in this browser (e.g. after his session
+      // expired) is cleared before anything is shown.
+      const owner = String(loginUser.id ?? loginUser.email)
+      const previousOwner = readDataOwner()
+      // Another user's session ran in this page: reload afterwards so none of
+      // his data stays in memory either.
+      const reloadAfterLogin = Boolean(previousOwner) && previousOwner !== owner
+      if (previousOwner !== owner) {
+        await clearUserData()
+        // Data from before owners were recorded: drop the copy held in memory.
+        if (!previousOwner) dispatch(clearUpload())
+      }
       // Saved first: api.js sends the saved token, which getMe() needs.
       persistSession(token, loginUser, rememberMe)
       let user = loginUser
@@ -72,6 +86,11 @@ export function AuthProvider({ children }) {
           throw new Error('Signed in, but your company codes could not be loaded. Please try again.')
         }
         persistSession(token, user, rememberMe)
+      }
+      writeDataOwner(owner)
+      if (reloadAfterLogin) {
+        window.location.replace('/dashboard')
+        return
       }
       dispatch(setCredentials({ token, user }))
       // Admin: all company codes. Accountant: his one code, or all of his codes.
@@ -133,12 +152,13 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     if (logoutTimerRef.current) clearTimeout(logoutTimerRef.current)
     await authService.logout()
+    // Nothing of this user's work stays in the browser: stored copies are
+    // removed, and a full reload empties what is held in memory (Redux,
+    // page caches, the API cache, a SAP job being followed).
+    await clearUserData()
     clearSession()
-    dispatch(clearCredentials())
-    dispatch(clearCompanyCodes())
-    toast.success(MESSAGES.LOGOUT_SUCCESS)
-    navigate('/login', { replace: true })
-  }, [dispatch, navigate])
+    window.location.replace('/login?reason=signed_out')
+  }, [])
 
   return (
     <AuthContext.Provider value={{
