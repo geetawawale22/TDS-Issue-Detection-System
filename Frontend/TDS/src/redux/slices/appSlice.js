@@ -59,7 +59,7 @@ const initialSidebarCollapsed = typeof window !== 'undefined' && window.innerWid
 const initialState = {
   sidebarCollapsed: initialSidebarCollapsed,
   syncStatus:       lastUploadMeta ? 'synced' : 'idle',
-  lastSyncTime:     lastUploadMeta ? 'Last upload' : 'Not synced',
+  lastSyncTime:     lastUploadMeta ? 'Earlier' : 'Not yet',
   financialYear:    initialFinancialYear,
   dataSource:       lastUploadMeta?.fileName ? `SAP upload - ${lastUploadMeta.fileName}` : 'No SAP upload loaded',
 

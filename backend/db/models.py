@@ -739,3 +739,39 @@ class UploadRow(Base):
         ),
         Index("ix_upload_rows_run_status", "run_id", "status"),
     )
+
+
+# ============================================================
+# IN-APP NOTIFICATIONS
+# Created when an analysis run finishes (services/notifications.py) and shown
+# in the navbar bell. A notification belongs to one company code; accountants
+# see only their own codes, and one without a company code is admin-only.
+# Read state is per user (notification_reads).
+# ============================================================
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    type = Column(String(30), nullable=False)
+    # run_summary | ldc_utilization | ldc_expiry | pan_problems
+    level = Column(String(10), nullable=False, default="info")
+    # info | warning | critical
+    title = Column(String(255), nullable=False)
+    message = Column(Text, nullable=False)
+    link = Column(String(255), nullable=True)
+    # Page the notification opens, e.g. /pan-verification
+    company_code = Column(String(10), nullable=True, index=True)
+    run_id = Column(Integer, ForeignKey("rule_runs.id", ondelete="SET NULL"), nullable=True)
+    # The same alert is created once: e.g. one certificate reaching 90% gives
+    # one notification, not one every night.
+    dedupe_key = Column(String(200), unique=True, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class NotificationRead(Base):
+    __tablename__ = "notification_reads"
+
+    notification_id = Column(Integer, ForeignKey("notifications.id", ondelete="CASCADE"), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    read_at = Column(DateTime(timezone=True), server_default=func.now())

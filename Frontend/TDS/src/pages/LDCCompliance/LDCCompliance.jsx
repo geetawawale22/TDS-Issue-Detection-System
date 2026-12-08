@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useSelector } from 'react-redux'
 import * as XLSX from 'xlsx'
 import toast from 'react-hot-toast'
@@ -793,9 +794,9 @@ export default function LDCCompliance() {
       return
     }
     const suffix = quickFilter === 'issues' ? 'issues' : 'certificates'
-    const baseName = `ldc-compliance-${suffix}`
+    const baseName = `ldc-master-${suffix}`
     if (format === 'excel') {
-      downloadExcel(`${baseName}.xlsx`, exportColumns, filteredRows, 'LDC Compliance')
+      downloadExcel(`${baseName}.xlsx`, exportColumns, filteredRows, 'LDC Master')
       return
     }
     downloadCsv(`${baseName}.csv`, exportColumns, filteredRows)
@@ -857,11 +858,8 @@ export default function LDCCompliance() {
     <div>
       <div className="page-header">
         <div>
-          <div className="breadcrumb">
-            <span>Home</span><span className="breadcrumb-sep">›</span>
-            <span className="breadcrumb-current">LDC Compliance</span>
-          </div>
-          <h1 className="page-title">LDC Compliance</h1>
+          <Breadcrumb current="LDC Master" />
+          <h1 className="page-title">LDC Master</h1>
         </div>
         {/* Excel upload is admin-only; accountants pull LDC master from Settings → SAP Data API. */}
         {isAdmin && (
@@ -896,9 +894,9 @@ export default function LDCCompliance() {
 
       <div className="ldc-summary-grid">
         <button type="button" className={`kpi-card ldc-kpi-button ${quickFilter === 'all' ? 'is-active' : ''}`} onClick={() => setQuickFilter('all')}>
-          <div className="kpi-icon-row"><span className="kpi-label">Uploaded Rows</span><div className="kpi-icon-box info"><FileSpreadsheet size={14} /></div></div>
+          <div className="kpi-icon-row"><span className="kpi-label">Certificate Records</span><div className="kpi-icon-box info"><FileSpreadsheet size={14} /></div></div>
           <span className="kpi-value">{kpiValue(visibleStats.total)}</span>
-          <span className="ldc-muted">Rows from latest LDC CSV</span>
+          <span className="ldc-muted">Saved in the LDC master</span>
         </button>
         <button type="button" className={`kpi-card ldc-kpi-button ${quickFilter === 'unique-pans' ? 'is-active' : ''}`} onClick={() => setQuickFilter('unique-pans')}>
           <div className="kpi-icon-row"><span className="kpi-label">Unique PANs</span><div className="kpi-icon-box warning"><IdCard size={14} /></div></div>

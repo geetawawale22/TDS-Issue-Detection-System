@@ -15,6 +15,7 @@ from api import corrections
 from api import reports
 from api import sap_data
 from api import upload_rows
+from api import notifications
 
 from services.ledger_totals import rebuild_pending
 
@@ -59,6 +60,7 @@ app.include_router(corrections.router)
 app.include_router(reports.router)
 app.include_router(sap_data.router)
 app.include_router(upload_rows.router)
+app.include_router(notifications.router)
 
 
 @app.get("/")

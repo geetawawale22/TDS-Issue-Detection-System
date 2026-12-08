@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useSelector } from 'react-redux'
 import {
   FileBarChart, FileSpreadsheet, FileText, Eye, Download, Search, Users, IdCard, LayoutList,
@@ -128,7 +129,13 @@ export default function Reports() {
     [...new Set([...(savedOptions?.sections || []), ...allIssues.map((r) => r.section)].filter((s) => s && s !== '—'))].sort()
   ), [savedOptions, allIssues])
 
-  const hasFilters = Object.keys(EMPTY_FILTERS).some((key) => filters[key] !== EMPTY_FILTERS[key])
+  // The starting point is the company picked in the header, not "all companies":
+  // Reset goes back to it, and only changes made here count as report filters.
+  const defaultFilters = useMemo(
+    () => ({ ...EMPTY_FILTERS, companyCodes: selectedCompanyCode ? [selectedCompanyCode] : 'all' }),
+    [selectedCompanyCode],
+  )
+  const hasFilters = Object.keys(EMPTY_FILTERS).some((key) => String(filters[key]) !== String(defaultFilters[key]))
   const setFilter = (key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value }))
 
   const issues = useMemo(() => allIssues.filter((r) => matchesFilters(r, filters)), [allIssues, filters])
@@ -230,10 +237,7 @@ export default function Reports() {
     <div>
       <div className="page-header">
         <div>
-          <div className="breadcrumb">
-            <span>Home</span><span className="breadcrumb-sep">&gt;</span>
-            <span className="breadcrumb-current">Reports</span>
-          </div>
+          <Breadcrumb current="Reports" />
           <h1 className="page-title">Reports</h1>
         </div>
         <div className="issues-header-actions">
@@ -299,7 +303,7 @@ export default function Reports() {
             className="filter-reset-btn reports-filter-reset"
             type="button"
             disabled={!hasFilters}
-            onClick={() => setFilters(EMPTY_FILTERS)}
+            onClick={() => setFilters(defaultFilters)}
           >
             <RotateCcw size={12} />Reset
           </button>

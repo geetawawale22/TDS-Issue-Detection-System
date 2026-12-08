@@ -21,6 +21,8 @@ const NO_CACHE_PREFIXES = ['/auth/', '/sap-data/analyse-jobs', '/issues/template
 const NO_CACHE_PATTERN = /\/exists$/
 // POSTs that only read data, so they do not empty the cache.
 const READ_ONLY_POSTS = ['/pan/statuses', '/sap-data/query']
+// POSTs that change nothing other pages show (marking a notification read).
+const CACHE_KEEPING_POST_PREFIXES = ['/notifications/']
 const ACTIVE_JOB_STATUSES = new Set(['queued', 'fetching', 'grouping', 'analysing', 'finishing'])
 
 const responseCache = new Map() // key -> { expires, response } or { pending }
@@ -56,7 +58,9 @@ async function cachingAdapter(config) {
     try {
       return await networkAdapter(config)
     } finally {
-      if (!READ_ONLY_POSTS.includes(path)) clearApiCache()
+      if (!READ_ONLY_POSTS.includes(path) && !CACHE_KEEPING_POST_PREFIXES.some((prefix) => path.startsWith(prefix))) {
+        clearApiCache()
+      }
     }
   }
 

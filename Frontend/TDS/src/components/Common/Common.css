@@ -562,6 +562,19 @@
 }
 
 .breadcrumb-sep { color: #CBD5E1; }
+.breadcrumb-link { color: inherit; text-decoration: none; }
+.breadcrumb-link:hover,
+.breadcrumb-link:focus-visible { color: var(--color-primary); text-decoration: underline; }
+.breadcrumb-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 10px;
+  color: var(--color-text-subtle);
+  text-decoration: none;
+}
+.breadcrumb-help:hover,
+.breadcrumb-help:focus-visible { color: var(--color-primary); }
 .breadcrumb-current { color: var(--color-text-muted); font-weight: 500; }
 
 .page-title {

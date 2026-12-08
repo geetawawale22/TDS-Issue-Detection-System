@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { User, LogOut } from 'lucide-react'
+import { User, LogOut, KeyRound } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { initials, capitalize } from '@/utils/utils'
 import ProfileModal from './ProfileModal'
+import ChangePasswordModal from './ChangePasswordModal'
 import '@/components/Common/Common.css'
 import './ProfileMenu.css'
 
@@ -18,6 +19,7 @@ export default function ProfileMenu() {
   const { user, logout } = useAuth()
   const [open, setOpen] = useState(false)
   const [showProfile, setShowProfile] = useState(false)
+  const [showChangePassword, setShowChangePassword] = useState(false)
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
   const rootRef = useRef(null)
 
@@ -75,6 +77,15 @@ export default function ProfileMenu() {
           type="button"
           role="menuitem"
           tabIndex={open ? 0 : -1}
+          className="profile-menu-item"
+          onClick={() => { setOpen(false); setShowChangePassword(true) }}
+        >
+          <KeyRound size={14} />Change password
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          tabIndex={open ? 0 : -1}
           className="profile-menu-item profile-menu-item--danger"
           onClick={() => { setOpen(false); setShowLogoutConfirm(true) }}
         >
@@ -83,6 +94,7 @@ export default function ProfileMenu() {
       </div>
 
       {showProfile && <ProfileModal onClose={() => setShowProfile(false)} />}
+      {showChangePassword && <ChangePasswordModal onClose={() => setShowChangePassword(false)} />}
 
       {showLogoutConfirm && createPortal(
         <div className="modal-overlay">

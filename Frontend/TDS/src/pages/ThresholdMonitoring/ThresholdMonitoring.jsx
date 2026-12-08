@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useSelector } from 'react-redux'
 import { AlertOctagon, Gauge, ShieldCheck, Download, BadgePercent, ChevronDown, ChevronRight, Maximize2, X } from 'lucide-react'
 import DataTable from '@/components/Common/DataTable'
@@ -633,10 +634,7 @@ export default function ThresholdMonitoring() {
     <div>
       <div className="page-header">
         <div>
-          <div className="breadcrumb">
-            <span>Home</span><span className="breadcrumb-sep">›</span>
-            <span className="breadcrumb-current">Threshold Monitoring</span>
-          </div>
+          <Breadcrumb current="Threshold Monitoring" />
           <h1 className="page-title">Threshold Monitoring</h1>
         </div>
         <div className="issues-header-actions">
@@ -712,18 +710,7 @@ export default function ThresholdMonitoring() {
 
       <div className="table-card">
         <div className="table-card-header">
-          <div>
-            <div className="threshold-tabs" role="tablist" aria-label="Threshold trackers">
-              <button
-                type="button"
-                role="tab"
-                aria-selected
-                className="threshold-tab active"
-              >
-                LDC Certificate Limit Tracker
-              </button>
-            </div>
-          </div>
+          <div className="table-card-title">LDC Certificate Limit Tracker</div>
           <SearchInput
             value={search}
             onChange={setSearch}

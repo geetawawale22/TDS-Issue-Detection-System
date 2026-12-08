@@ -8,6 +8,7 @@ import { AuthProvider } from '@/context/AuthContext'
 import { ProtectedRoute } from '@/routes/ProtectedRoute'
 import AppLayout from '@/components/Common/AppLayout'
 import PageLoader from '@/components/Common/PageLoader'
+import PageTitle from '@/components/Common/PageTitle'
 
 const Login = lazy(() => import('@/pages/Login/Login'))
 const ForgotPassword = lazy(() => import('@/pages/ForgotPassword/ForgotPassword'))
@@ -22,11 +23,14 @@ const LDCCompliance = lazy(() => import('@/pages/LDCCompliance/LDCCompliance'))
 const PanVerification = lazy(() => import('@/pages/PanVerification/PanVerification'))
 const TDSCaseBuilder = lazy(() => import('@/pages/TDSCaseBuilder/TDSCaseBuilder'))
 const Settings = lazy(() => import('@/pages/Settings/Settings'))
+const Help = lazy(() => import('@/pages/Help/Help'))
+const NotFound = lazy(() => import('@/pages/NotFound/NotFound'))
 
 function App() {
   return (
     <Provider store={store}>
       <BrowserRouter>
+        <PageTitle />
         <AuthProvider>
           <Toaster
             position="top-right"
@@ -64,9 +68,11 @@ function App() {
                 <Route path="/pan-verification" element={<PanVerification />} />
                 <Route path="/tds-case-builder" element={<Navigate to="/issues" replace />} />
                 <Route path="/settings" element={<Settings />} />
+                <Route path="/help" element={<Help />} />
+                {/* Any other URL: "Page not found" for a signed-in user;
+                    ProtectedRoute sends a signed-out user to the login page. */}
+                <Route path="*" element={<NotFound />} />
               </Route>
-
-              <Route path="*" element={<Navigate to="/login" replace />} />
             </Routes>
           </Suspense>
         </AuthProvider>

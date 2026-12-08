@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import Breadcrumb from '@/components/Common/Breadcrumb'
 import { shallowEqual, useSelector } from 'react-redux'
 import toast from 'react-hot-toast'
 import {
@@ -279,10 +280,7 @@ export default function PanVerification() {
     <div>
       <div className="page-header">
         <div>
-          <div className="breadcrumb">
-            <span>Home</span><span className="breadcrumb-sep">›</span>
-            <span className="breadcrumb-current">PAN Verification</span>
-          </div>
+          <Breadcrumb current="PAN Verification" />
           <h1 className="page-title">PAN Verification</h1>
         </div>
         <button
@@ -302,8 +300,16 @@ export default function PanVerification() {
           <div>
             <strong>Government PAN API not connected yet.</strong>{' '}
             PANs are only checked for the AAAAA9999A format, so none are marked invalid
-            automatically. Add the API URL and key in <code>backend/.env</code>
-            {' '}(<code>PAN_VERIFICATION_API_URL</code>, <code>PAN_VERIFICATION_API_KEY</code>) to enable it.
+            automatically.{' '}
+            {/* Setup detail only for admins; accountants cannot act on it. */}
+            {isAdmin ? (
+              <>
+                Add the API URL and key in <code>backend/.env</code>
+                {' '}(<code>PAN_VERIFICATION_API_URL</code>, <code>PAN_VERIFICATION_API_KEY</code>) to enable it.
+              </>
+            ) : (
+              'Contact your administrator to enable the Government PAN check.'
+            )}
           </div>
         </div>
       )}

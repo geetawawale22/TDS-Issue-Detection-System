@@ -82,6 +82,14 @@ const authService = {
   },
 
   /** PATCH /auth/me -> UserOut. Only full_name is self-editable. */
+  async changePassword({ currentPassword, newPassword }) {
+    const { data } = await api.post('/auth/change-password', {
+      current_password: currentPassword,
+      new_password: newPassword,
+    })
+    return data
+  },
+
   async updateProfile({ full_name }) {
     const { data } = await api.patch('/auth/me', { full_name })
     return data

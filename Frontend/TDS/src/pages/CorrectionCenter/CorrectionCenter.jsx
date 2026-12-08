@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useDispatch, useSelector } from 'react-redux'
 import toast from 'react-hot-toast'
 import {
@@ -342,10 +343,7 @@ export default function CorrectionCenter() {
     <div>
       <div className="page-header">
         <div>
-          <div className="breadcrumb">
-            <span>Home</span><span className="breadcrumb-sep">›</span>
-            <span className="breadcrumb-current">Correction Center</span>
-          </div>
+          <Breadcrumb current="Correction Center" />
           <h1 className="page-title">Correction Center</h1>
         </div>
         <div className="issues-header-actions">

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
+import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useDispatch, useSelector } from 'react-redux'
 import { useNavigate } from 'react-router-dom'
 import {
   Activity, AlertOctagon, AlertTriangle, CheckCircle2,
-  Clock, FileSearch, Database, CalendarDays, ArrowUp, ArrowDown,
+  Clock, FileSearch, Database, CalendarDays,
   SlidersHorizontal, RotateCcw, Maximize2, X, BadgeCheck, BadgeX,
 } from 'lucide-react'
 import IssuesByTypeChart from '@/components/Charts/IssuesByTypeChart'
@@ -202,8 +203,6 @@ export default function Dashboard() {
       label: 'Transactions',
       note: ledgerCounts ? 'All runs' : usesTrackedIssues ? 'Latest file' : null,
       value: Number(transactionsValue).toLocaleString('en-IN'),
-      change: isLive ? null : 4.2,
-      up: true,
       icon: Activity,
       tone: 'default',
       target: { view: 'all' },
@@ -211,8 +210,6 @@ export default function Dashboard() {
     {
       label: 'Issues Found',
       value: Number(kpisLive.issuesFound).toLocaleString('en-IN'),
-      change: isLive ? null : 2.8,
-      up: true,
       icon: FileSearch,
       tone: 'warning',
       target: {},
@@ -220,8 +217,6 @@ export default function Dashboard() {
     {
       label: 'High Severity',
       value: String(kpisLive.high),
-      change: isLive ? null : 6.1,
-      up: true,
       icon: AlertOctagon,
       tone: 'danger',
       target: { severity: 'high' },
@@ -229,8 +224,6 @@ export default function Dashboard() {
     {
       label: 'Medium Severity',
       value: String(kpisLive.medium),
-      change: isLive ? null : 1.4,
-      up: false,
       icon: AlertTriangle,
       tone: 'warning',
       target: { severity: 'medium' },
@@ -238,8 +231,6 @@ export default function Dashboard() {
     {
       label: 'Resolved',
       value: Number(kpisLive.resolved).toLocaleString('en-IN'),
-      change: isLive ? null : 9.3,
-      up: true,
       icon: CheckCircle2,
       tone: 'success',
       target: { status: 'resolved' },
@@ -247,8 +238,6 @@ export default function Dashboard() {
     {
       label: 'Pending',
       value: Number(kpisLive.pending).toLocaleString('en-IN'),
-      change: isLive ? null : 3.5,
-      up: false,
       icon: Clock,
       tone: 'default',
       target: { status: 'open' },
@@ -278,10 +267,7 @@ export default function Dashboard() {
     <div>
       <div className="page-header">
         <div>
-          <div className="breadcrumb">
-            <span>Home</span><span className="breadcrumb-sep">›</span>
-            <span className="breadcrumb-current">Dashboard</span>
-          </div>
+          <Breadcrumb current="Dashboard" />
           <h1 className="page-title">Dashboard</h1>
         </div>
       </div>
@@ -304,7 +290,7 @@ export default function Dashboard() {
           <div className="dashboard-banner-meta">
             {[
               { icon: CalendarDays, label: 'Financial Year', value: financialYear },
-              { icon: Clock,        label: 'Last Sync',      value: lastSyncTime },
+              { icon: Clock,        label: 'Last Analysed',  value: lastSyncTime },
               { icon: Database,     label: 'Data Source',    value: dataSource.split('—')[0].trim() },
             ].map(({ icon: Icon, label, value }) => (
               <div key={label} className="dashboard-banner-meta-item">
@@ -421,13 +407,7 @@ export default function Dashboard() {
               </div>
             </div>
             <span className="kpi-value">{k.value}</span>
-            {k.change != null && (
-              <span className={`kpi-trend ${k.up ? 'up' : 'down'}`}>
-                {k.up ? <ArrowUp size={11} /> : <ArrowDown size={11} />}
-                {k.change}%
-              </span>
-            )}
-            {isLive && k.change == null && (
+            {isLive && (
               <span className="kpi-trend" style={{ color: 'var(--color-text-muted)' }}>
                 {k.note || (usesTrackedIssues ? 'All runs' : 'From SAP run')}
               </span>

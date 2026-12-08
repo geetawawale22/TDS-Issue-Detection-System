@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import logging
 import math
@@ -61,6 +61,7 @@ from services.tds_case_builder import build_tds_cases, classify_event
 from rules.doc_types import doc_type_event
 from services.issue_tracker import build_issue_key, fiscal_year_for, references_other_document, track_rule_run
 from services.ledger_store import save_run_lines
+from services import notifications
 from services.report_category import apply_resolutions, build_advance_roles, issue_report_category, report_fields
 
 
@@ -1987,6 +1988,9 @@ class AnalysisBatch:
     gl_stats: dict | None = None
     # Build the rows the browser shows (validation rows, document ledger).
     respond: bool = False
+    # Vendor PAN problems of every batch so far, raised as one notification
+    # per company once the whole pull has finished (services/notifications.py).
+    pan_problems: dict = field(default_factory=dict)
 
 
 def prepare_records(frame: pd.DataFrame, *, company_code: str, current_user: User, db: Session) -> tuple[list[dict[str, Any]], int, int]:
@@ -2392,6 +2396,19 @@ def run_analysis(
         from services.upload_rows import save_upload_rows
 
         save_upload_rows(db, tracking["runId"], validation_rows, issues)
+
+    # In-app notifications. A batch of a large pull adds its LDC alerts and
+    # collects its PAN problems; the pull raises the rest once it has finished
+    # (services/sap_analysis_job.py). Never blocks the analysis.
+    run_id = tracking.get("runId")
+    if run_id:
+        notifications.safely("LDC utilization", lambda: notifications.notify_ldc_utilization(db, ldc_utilization, run_id), db)
+        problems: dict = {}
+        notifications.safely("PAN", lambda: problems.update(notifications.pan_problems(transactions)))
+        if batch is not None:
+            notifications.merge_pan_problems(batch.pan_problems, problems)
+        else:
+            notifications.after_run(db, run_id, problems)
 
     # A batch of a large pull sends no rows to the browser: its issues and
     # lines are saved, and every page reads them from there.

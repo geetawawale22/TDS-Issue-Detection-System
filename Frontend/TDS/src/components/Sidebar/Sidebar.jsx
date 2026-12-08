@@ -4,7 +4,7 @@ import { NavLink } from 'react-router-dom'
 import {
   LayoutGrid, Gauge, GitPullRequestArrow,
   FileBarChart, Settings, ShieldCheck, ChevronsLeft,
-  BadgePercent, GitBranch, IdCard,
+  BadgePercent, GitBranch, IdCard, HelpCircle,
 } from 'lucide-react'
 import { useDispatch, useSelector } from 'react-redux'
 import { toggleSidebar } from '@/redux/slices/appSlice'
@@ -19,6 +19,7 @@ const navItems = [
   { label: 'PAN Verification',     path: '/pan-verification',      icon: IdCard },
   { label: 'Reports',              path: '/reports',               icon: FileBarChart },
   { label: 'Settings',             path: '/settings',              icon: Settings },
+  { label: 'Help & User Guide',    path: '/help',                  icon: HelpCircle },
 ]
 
 export default function Sidebar() {

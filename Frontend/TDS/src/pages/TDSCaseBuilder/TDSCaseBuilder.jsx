@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useDispatch, useSelector } from 'react-redux'
 import { useSearchParams } from 'react-router-dom'
 import { AlertTriangle, ChevronLeft, ChevronRight, Download, FileSpreadsheet, GitBranch, ListTree, RotateCcw, ShieldAlert, SlidersHorizontal, X } from 'lucide-react'
@@ -897,12 +898,9 @@ export default function TDSCaseBuilder() {
     <div>
       <div className="page-header">
         <div>
-          <div className="breadcrumb">
-            <span>Home</span><span className="breadcrumb-sep">›</span>
-            <span className="breadcrumb-current">TDS Analysis</span>
-          </div>
+          <Breadcrumb current="TDS Analysis" />
           <h1 className="page-title">TDS Analysis</h1>
-          {hasUpload && <div className="case-source-line">Using latest Issues upload: <span className="font-mono">{uploadMeta.fileName}</span></div>}
+          {hasUpload && <div className="case-source-line">Latest analysed file: <span className="font-mono">{uploadMeta.fileName}</span></div>}
         </div>
       </div>
 

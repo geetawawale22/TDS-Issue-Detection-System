@@ -26,7 +26,7 @@ Work through it step by step; tick items as they are done.
 - [x] Login (`src/pages/Login/Login.jsx`): "Continue with Google Workspace" does nothing. (removed with its "or" divider and CSS, 2026-12-07)
 - [x] Login: "Remember me for 30 days" is wrong (JWT expires after 8 h by default). Relabelled "Keep me signed in on this browser" (2026-12-07).
 - [x] Settings (`src/pages/Settings/Settings.jsx`): Organization, GCP Config and Audit Logs tabs removed (2026-12-07); admin opens on Users, accountants see only SAP Data API.
-  - [ ] Sync / Notifications: kept on purpose for now; switches and Save not wired. Decide: wire up or label as "coming soon" before UAT.
+  - [x] Sync / Notifications (2026-12-08): both Settings tabs removed. Sync comes back as the nightly 2 AM SAP pull (next part). Notifications are now real, in-app only (navbar bell): run summary per company, LDC certificate 80/90/100% used, LDC certificates expiring within 30 days, vendor PAN problems (206AA). Created when an analysis run finishes; accountants see only their company codes. Needs `alembic upgrade head` (tables `notifications`, `notification_reads`).
 - [x] `src/redux/slices/appSlice.js`: unused `workspaceName: 'Meridian Holdings Pvt Ltd'`. Removed.
 - [x] `index.html` points to `/shield.svg` but there is no `public/` folder (missing favicon). Added `public/shield.svg`.
 

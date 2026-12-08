@@ -50,7 +50,7 @@ export default function AppLayout() {
         if (exists) return
         dispatch(clearUpload())
         dispatch(setDataSourceLabel('No SAP upload loaded'))
-        dispatch(setLastSyncTime('Not synced'))
+        dispatch(setLastSyncTime('Not yet'))
         dispatch(setSyncStatus('idle'))
       })
       .catch(() => {

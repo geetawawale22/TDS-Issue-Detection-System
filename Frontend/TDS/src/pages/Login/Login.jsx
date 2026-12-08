@@ -70,7 +70,7 @@ export default function Login() {
           <p className="auth-brand-sub">Compliance Platform</p>
         </div>
         <div className="auth-features">
-          {['Automated TDS deduction detection', 'Real-time threshold monitoring', 'Correction workflow management', 'Audit-ready compliance reports'].map((f) => (
+          {['Automated TDS deduction detection', 'LDC certificate limit monitoring', 'Correction workflow management', 'Audit-ready compliance reports'].map((f) => (
             <div key={f} className="auth-feature-item">
               <div className="auth-feature-dot" />
               <span>{f}</span>

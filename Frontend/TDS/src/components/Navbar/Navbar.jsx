@@ -4,6 +4,7 @@ import { useAuth } from '@/context/AuthContext'
 import { setSelectedCompanyCode, setFinancialYear, toggleSidebar, FINANCIAL_YEAR_OPTIONS } from '@/redux/slices/appSlice'
 import { capitalize } from '@/utils/utils'
 import ProfileMenu from './ProfileMenu'
+import NotificationBell from './NotificationBell'
 import './Navbar.css'
 
 export default function Navbar() {
@@ -73,13 +74,14 @@ export default function Navbar() {
         <div className="navbar-meta-divider" />
         <div className="navbar-meta-item">
           <div className={`navbar-sync-dot ${syncStatus}`} />
-          <span className="navbar-meta-label">Sync</span>
+          <span className="navbar-meta-label">Last analysed</span>
           <span className="navbar-meta-value">{lastSyncTime}</span>
         </div>
       </div>
 
       {/* Right: actions */}
       <div className="navbar-actions">
+        <NotificationBell />
         <ProfileMenu />
       </div>
     </div>

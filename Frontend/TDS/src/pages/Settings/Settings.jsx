@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
+import Breadcrumb from '@/components/Common/Breadcrumb'
 import toast from 'react-hot-toast'
-import { Users, ShieldCheck, RefreshCw, Bell, Plus, X, Pencil, Search, RotateCcw, Trash2, Plug } from 'lucide-react'
+import { Users, ShieldCheck, Plus, X, Pencil, Search, RotateCcw, Trash2, Plug } from 'lucide-react'
 import StatusBadge from '@/components/Common/StatusBadge'
 import { useAuth } from '@/context/AuthContext'
 import adminService from '@/services/adminService'
@@ -15,39 +16,11 @@ const ALL_TABS = [
   { id: 'users',        label: 'Users',        icon: Users },
   { id: 'roles',        label: 'Roles',        icon: ShieldCheck },
   { id: 'sapApi',       label: 'SAP Data API', icon: Plug },
-  { id: 'sync',         label: 'Sync',         icon: RefreshCw },
-  { id: 'notifications',label: 'Notifications',icon: Bell },
 ]
 
 const ROLE_DESCRIPTIONS = {
   admin:      'Full access — manage users, assign company-code access, and see every module.',
   accountant: 'Can view dashboards, issues, and reports only for the company codes they\u2019ve been assigned.',
-}
-
-function Toggle({ defaultChecked }) {
-  const [on, setOn] = useState(defaultChecked ?? false)
-  return (
-    <button
-      className={`settings-toggle ${on ? 'on' : ''}`}
-      onClick={() => setOn(!on)}
-      aria-checked={on}
-      role="switch"
-    >
-      <span className="settings-toggle-thumb" />
-    </button>
-  )
-}
-
-function ToggleRow({ label, desc, defaultChecked }) {
-  return (
-    <div className="settings-toggle-row">
-      <div>
-        <div className="settings-toggle-label">{label}</div>
-        <div className="settings-toggle-desc">{desc}</div>
-      </div>
-      <Toggle defaultChecked={defaultChecked} />
-    </div>
-  )
 }
 
 export default function Settings() {
@@ -57,7 +30,6 @@ export default function Settings() {
   const TABS = isAdmin ? ALL_TABS : ALL_TABS.filter((t) => t.id === 'sapApi')
 
   const [activeTab, setActiveTab] = useState(isAdmin ? 'users' : 'sapApi')
-  const [syncFreq, setSyncFreq] = useState('hourly')
 
   // --- Real backend-driven user management state ---
   const [users, setUsers] = useState([])
@@ -65,6 +37,7 @@ export default function Settings() {
   const [usersError, setUsersError] = useState(null)
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [editingUser, setEditingUser] = useState(null)
+  const [deletingUser, setDeletingUser] = useState(null)
   const [busyUserId, setBusyUserId] = useState(null)
   const [userSearch, setUserSearch] = useState('')
   const [userStatusFilter, setUserStatusFilter] = useState('all')
@@ -145,7 +118,7 @@ export default function Settings() {
   }
 
   async function handleDeleteUser(u) {
-    if (!window.confirm(`Delete ${u.full_name}? This permanently removes their account and cannot be undone.`)) return
+    setDeletingUser(null)
     setBusyUserId(u.id)
     try {
       await adminService.deleteUser(u.id)
@@ -192,10 +165,7 @@ export default function Settings() {
     <div>
       <div className="page-header">
         <div>
-          <div className="breadcrumb">
-            <span>Home</span><span className="breadcrumb-sep">›</span>
-            <span className="breadcrumb-current">Settings</span>
-          </div>
+          <Breadcrumb current="Settings" />
           <h1 className="page-title">Settings</h1>
         </div>
       </div>
@@ -311,7 +281,7 @@ export default function Settings() {
                   title="Delete user"
                   aria-label={`Delete ${u.full_name}`}
                   disabled={busyUserId === u.id}
-                  onClick={() => handleDeleteUser(u)}
+                  onClick={() => setDeletingUser(u)}
                   style={{ color: 'var(--color-danger)' }}
                 >
                   <Trash2 size={13} />
@@ -342,39 +312,6 @@ export default function Settings() {
 
         {activeTab === 'sapApi' && <SapDataApiPanel />}
 
-        {activeTab === 'sync' && (
-          <div className="settings-card" style={{ maxWidth: 480 }}>
-            <h3 className="settings-card-title">Sync Settings</h3>
-            <div className="settings-field-row">
-              <label className="settings-field-label">Sync frequency</label>
-              <select className="filter-select" value={syncFreq} onChange={(e) => setSyncFreq(e.target.value)}>
-                <option value="realtime">Real-time</option>
-                <option value="hourly">Every hour</option>
-                <option value="daily">Daily</option>
-                <option value="manual">Manual only</option>
-              </select>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-              <ToggleRow label="Auto-retry failed syncs" desc="Retry automatically up to 3 times on failure" defaultChecked />
-              <ToggleRow label="Notify on sync failure" desc="Send an alert to admins if a sync fails" defaultChecked />
-            </div>
-            <div style={{ marginTop: 16 }}>
-              <button className="btn btn-primary">Save Changes</button>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'notifications' && (
-          <div className="settings-card" style={{ maxWidth: 480 }}>
-            <h3 className="settings-card-title">Notification Preferences</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <ToggleRow label="High severity issues"        desc="Notify immediately when a high severity issue is found"  defaultChecked />
-              <ToggleRow label="Threshold breaches"          desc="Notify when a vendor exceeds their statutory threshold"   defaultChecked />
-              <ToggleRow label="Correction approvals needed" desc="Notify reviewers when corrections are pending"           defaultChecked />
-              <ToggleRow label="Weekly summary digest"       desc="A weekly email summarising compliance health"            defaultChecked />
-            </div>
-          </div>
-        )}
       </div>
 
       {showCreateModal && (
@@ -387,6 +324,27 @@ export default function Settings() {
           onClose={() => setEditingUser(null)}
           onSubmit={(payload) => handleUpdateUser(editingUser.id, payload)}
         />
+      )}
+
+      {/* Same dialog style as Logout, instead of the browser's own confirm box. */}
+      {deletingUser && (
+        <div className="modal-overlay">
+          <div className="settings-card modal-card" style={{ width: 'min(380px, 100%)' }} role="alertdialog" aria-labelledby="delete-user-title">
+            <h3 className="settings-card-title" id="delete-user-title">Delete user</h3>
+            <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: '4px 0 0', lineHeight: 1.5 }}>
+              Delete <strong style={{ color: 'var(--color-text)' }}>{deletingUser.full_name}</strong> ({deletingUser.email})?
+              This permanently removes their account and cannot be undone.
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn btn-outline" onClick={() => setDeletingUser(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-danger" onClick={() => handleDeleteUser(deletingUser)}>
+                <Trash2 size={14} />Delete
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

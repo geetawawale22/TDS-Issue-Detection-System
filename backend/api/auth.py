@@ -81,6 +81,45 @@ def update_me(
     return current_user
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+def _password_problem(password: str) -> str | None:
+    """Same rule as the set / reset password screens (utils.isValidPassword)."""
+    if len(password) < 8 or len(password) > 128:
+        return "New password must be 8 to 128 characters long"
+    if not any(ch.isalpha() for ch in password) or not any(ch.isdigit() for ch in password):
+        return "New password must include a letter and a number"
+    return None
+
+
+@router.post("/change-password", response_model=MessageResponse)
+def change_password(
+    payload: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Signed-in user changes their own password (My Profile → Change password).
+
+    The new hash also invalidates any password-reset link sent earlier, since
+    reset tokens carry a fingerprint of the old hash.
+    """
+    if current_user.hashed_password is None or not verify_password(payload.current_password, current_user.hashed_password):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+    problem = _password_problem(payload.new_password)
+    if problem:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=problem)
+    if verify_password(payload.new_password, current_user.hashed_password):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New password must be different from the current one")
+
+    current_user.hashed_password = hash_password(payload.new_password)
+    db.commit()
+    logger.info("Password changed by user_id=%s", current_user.id)
+    return MessageResponse(message="Password changed successfully.")
+
+
 class SetPasswordRequest(BaseModel):
     token: str
     new_password: str

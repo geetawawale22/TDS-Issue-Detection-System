@@ -331,6 +331,10 @@ def _analyse_pull(job: AnalysisJob, workdir: str) -> None:
     job.status, job.stage = "finishing", "Updating Document / GL Ledger issue flags"
     with SessionLocal() as db:
         job.summary = totals.summary(db, batch.run_id, job)
+        # In-app notifications for the whole pull (each batch already added its LDC alerts).
+        from services.notifications import after_run
+
+        after_run(db, batch.run_id, batch.pan_problems)
 
 
 def _user(db, job: AnalysisJob) -> User:

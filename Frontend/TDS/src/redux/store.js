@@ -27,7 +27,7 @@ if (typeof window !== 'undefined' && !store.getState().issues.uploadMeta) {
     if (!cached || store.getState().issues.uploadMeta) return
     store.dispatch(restoreLastUpload(cached))
     store.dispatch(setDataSourceLabel(cached.uploadMeta?.fileName ? `SAP upload - ${cached.uploadMeta.fileName}` : 'SAP upload'))
-    store.dispatch(setLastSyncTime('Last upload'))
+    store.dispatch(setLastSyncTime('Earlier'))
     store.dispatch(setSyncStatus('synced'))
     // Same as a small saved upload: with no FY picked this session, follow
     // the upload's FY so its rows aren't hidden.
