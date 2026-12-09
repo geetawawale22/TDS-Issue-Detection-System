@@ -169,7 +169,8 @@ def list_tracked_issues(
         query = query.filter(TrackedIssue.status == status)
     if run == "latest":
         # Open: raised for the first time in the latest run. Resolved: resolved by it.
-        latest_id = _latest_run_id(db)
+        latest = _latest_run(db, _codes_in_view(current_user, db, company_code))
+        latest_id = latest.id if latest else -1
         column = TrackedIssue.resolved_run_id if status == "resolved" else TrackedIssue.first_seen_run_id
         query = query.filter(column == latest_id)
     if seen_in_run is not None:
@@ -214,8 +215,30 @@ def _card_filters(query, tds: str = "", severity: str = "", partial: bool = Fals
     return query
 
 
-def _latest_run_id(db: Session) -> int | None:
-    return db.query(func.max(RuleRun.id)).scalar()
+def _codes_in_view(user: User, db: Session, company_code: str = "") -> list[str] | None:
+    """Company codes the screen shows: the header's company, limited to the
+    user's own codes for an accountant. None = every company (admin, "All")."""
+    picked = company_code.strip()
+    if user.role == "admin":
+        return [picked] if picked else None
+    own = get_user_company_codes(user, db)
+    return [picked] if picked in own else ([] if picked else own)
+
+
+def _run_has_code(code: str):
+    """rule_runs.company_codes is a comma-separated list, e.g. "1001,1079"."""
+    column = RuleRun.company_codes
+    return or_(column == code, column.like(f"{code},%"), column.like(f"%,{code}"), column.like(f"%,{code},%"))
+
+
+def _latest_run(db: Session, codes: list[str] | None) -> RuleRun | None:
+    """Newest run that covered one of these company codes (None = any run)."""
+    query = db.query(RuleRun)
+    if codes is not None:
+        if not codes:
+            return None
+        query = query.filter(or_(*(_run_has_code(code) for code in codes)))
+    return query.order_by(RuleRun.id.desc()).first()
 
 
 def _run_dict(run: RuleRun) -> dict[str, Any]:
@@ -247,7 +270,8 @@ def tracked_issue_summary(
 ) -> dict[str, Any]:
     """Issue book across every run: each issue once, however many files raised it."""
     base = bar.apply(_in_selection(_scoped(db.query(TrackedIssue), current_user, db), company_code, financial_year))
-    latest = db.query(RuleRun).order_by(RuleRun.id.desc()).first()
+    codes = _codes_in_view(current_user, db, company_code)
+    latest = _latest_run(db, codes)
     # One pass over the issues instead of one per card.
     is_open = TrackedIssue.status == "open"
     open_count = partly = deducted = new_in_latest = resolved = 0
@@ -288,12 +312,31 @@ def tracked_issue_summary(
         "openNewInLatestRun": new_in_latest,
         "resolved": resolved,
         "openByIssueTab": by_tab,
-        "latestRun": _run_dict(latest) if latest else None,
+        "latestRun": _visible_run_dict(latest, current_user, codes) if latest else None,
     }
 
 
+def _visible_run_dict(run: RuleRun, user: User, codes: list[str] | None) -> dict[str, Any]:
+    """The run as an accountant may see it: when it also covered other
+    companies, its totals (all companies together) are left out."""
+    result = _run_dict(run)
+    if user.role == "admin":
+        return result
+    run_codes = [code for code in (run.company_codes or "").split(",") if code]
+    result["companyCodes"] = ",".join(code for code in run_codes if code in (codes or []))
+    if any(code not in (codes or []) for code in run_codes):
+        for key in ("transactions", "issuesFound", "newIssues", "recurringIssues",
+                    "reopenedIssues", "resolvedIssues", "partiallyCorrected"):
+            result[key] = None
+    return result
+
+
 def _dashboard_scope(user: User, db: Session, company_code: str, financial_year: str) -> list[Any]:
-    """Issues the Dashboard counts: the header's company / FY (an issue without a date is always kept)."""
+    """Issues the Dashboard counts: the header's company / FY.
+
+    Same rule as the Issues list and Reports (_in_selection): with a financial
+    year picked, an issue without a posting date is left out (it belongs to no year).
+    """
     conditions: list[Any] = []
     if user.role != "admin":
         conditions.append(TrackedIssue.company_code.in_(get_user_company_codes(user, db)))
@@ -301,7 +344,7 @@ def _dashboard_scope(user: User, db: Session, company_code: str, financial_year:
         conditions.append(TrackedIssue.company_code == company_code.strip())
     period = financial_year_range(financial_year)
     if period:
-        conditions.append(or_(TrackedIssue.posting_date.is_(None), TrackedIssue.posting_date.between(*period)))
+        conditions.append(TrackedIssue.posting_date.between(*period))
     return conditions
 
 

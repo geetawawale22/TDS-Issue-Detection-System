@@ -21,6 +21,7 @@ class UserOut(BaseModel):
     created_by: Optional[int] = None
     created_at: datetime
     company_codes: List[str] = []
+    invite_pending: bool = False   # no password yet: the invite link was not used
 
     @field_validator("company_codes", mode="before")
     @classmethod
@@ -59,6 +60,14 @@ class UserCreateOut(UserOut):
     knows immediately if the invite email failed to send, instead of
     only finding out once the new user says they never got it."""
     invite_email_sent: bool = True
+    # Only when the email could not be sent: the admin copies it to the user.
+    invite_url: Optional[str] = None
+
+
+class InviteLinkOut(BaseModel):
+    """A fresh set-password link the admin shares by hand."""
+    invite_url: str
+    expires_in_hours: int
 
 
 class CompanyCodeAssign(BaseModel):

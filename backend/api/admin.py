@@ -2,13 +2,17 @@ import os
 import logging
 from hashlib import sha256
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List
 from db.database import get_db
-from db.models import User, CompanyCodeAccess, PasswordSetupToken, CompanyCode
-from schemas.user import UserCreate, UserOut, UserCreateOut, UserUpdate, CompanyCodeAssign
+from db.models import (
+    CompanyCode, CompanyCodeAccess, CorrectionGroup, NotificationRead, PanVerification, PasswordSetupToken,
+    RuleRun, TrackedIssue, User,
+)
+from schemas.user import UserCreate, UserOut, UserCreateOut, UserUpdate, CompanyCodeAssign, InviteLinkOut
 from core.dependencies import require_admin
-from services.email_service import send_invite_email
+from services.email_service import invite_link, send_invite_email
 from datetime import datetime, timedelta, timezone
 from core.security import create_invite_token
 
@@ -37,7 +41,8 @@ def create_user(
     No password is set here — user completes setup via an
     invite link sent to their email.
     """
-    existing_email = db.query(User).filter(User.email == user_in.email).first()
+    # Login ignores case, so two accounts may not differ only in case.
+    existing_email = db.query(User).filter(func.lower(User.email) == str(user_in.email).lower()).first()
     if existing_email:
         raise HTTPException(status_code=400, detail="Email already registered")
 
@@ -61,29 +66,10 @@ def create_user(
     db.commit()
     db.refresh(new_user)
 
-    # Generate invite token (self-contained JWT, no DB validation needed)
-    invite_token = create_invite_token(new_user.id)
-
-    # Optional audit log entry — not used for validation, just visibility.
     # The user account is already committed above; nothing below this point
     # may raise back to the client — a failure here or in the email send
     # must never turn a successful user creation into a 500.
-    try:
-        expiry_hours = int(os.getenv("INVITE_EXPIRE_HOURS", 48))
-        audit_row = PasswordSetupToken(
-            user_id=new_user.id,
-            # Hash of the real token, so each row is unique (the column has
-            # a UNIQUE constraint) — a fixed placeholder collides on the
-            # second-plus invite ever issued.
-            token_hash=sha256(invite_token.encode("utf-8")).hexdigest(),
-            token_type="invite",
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=expiry_hours),
-        )
-        db.add(audit_row)
-        db.commit()
-    except Exception:
-        db.rollback()
-        logger.exception("Failed to write invite audit log for user_id=%s", new_user.id)
+    invite_token = _issue_invite_token(new_user, db)
 
     invite_email_sent = True
     try:
@@ -99,7 +85,61 @@ def create_user(
 
     result = UserCreateOut.model_validate(_serialize_user(new_user, db))
     result.invite_email_sent = invite_email_sent
+    if not invite_email_sent:
+        result.invite_url = invite_link(invite_token)
     return result
+
+
+def _issue_invite_token(user: User, db: Session) -> str:
+    """A new invite token (self-contained JWT, no DB validation needed).
+
+    The PasswordSetupToken row is an audit entry only (visibility, not
+    validation), so failing to write it never blocks the invite.
+    """
+    invite_token = create_invite_token(user.id)
+    try:
+        audit_row = PasswordSetupToken(
+            user_id=user.id,
+            # Hash of the real token, so each row is unique (the column has
+            # a UNIQUE constraint) — a fixed placeholder collides on the
+            # second-plus invite ever issued.
+            token_hash=sha256(invite_token.encode("utf-8")).hexdigest(),
+            token_type="invite",
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=_invite_expiry_hours()),
+        )
+        db.add(audit_row)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to write invite audit log for user_id=%s", user.id)
+    return invite_token
+
+
+def _invite_expiry_hours() -> int:
+    return int(os.getenv("INVITE_EXPIRE_HOURS", 48))
+
+
+@router.post("/users/{user_id}/invite-link", response_model=InviteLinkOut)
+def create_invite_link(
+    user_id: int,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    """A fresh set-password link for a user who has not set a password yet.
+
+    Not emailed: the admin copies it and sends it by hand (for when the
+    invite email failed, never arrived, or the link expired). Earlier
+    links stay valid until they expire or a password is set.
+    """
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.hashed_password is not None:
+        raise HTTPException(status_code=400, detail="This user has already set a password")
+
+    invite_token = _issue_invite_token(user, db)
+    logger.info("Invite link issued by admin_id=%s for user_id=%s", admin_user.id, user.id)
+    return InviteLinkOut(invite_url=invite_link(invite_token), expires_in_hours=_invite_expiry_hours())
 
 
 @router.get("/users", response_model=List[UserOut])
@@ -139,7 +179,9 @@ def update_user(
         raise HTTPException(status_code=404, detail="User not found")
 
     if update.email is not None and update.email != user.email:
-        existing_email = db.query(User).filter(User.email == update.email, User.id != user_id).first()
+        existing_email = db.query(User).filter(
+            func.lower(User.email) == str(update.email).lower(), User.id != user_id,
+        ).first()
         if existing_email:
             raise HTTPException(status_code=400, detail="Email already registered")
 
@@ -242,11 +284,13 @@ def delete_user(
     Admin permanently deletes a user account.
 
     A user can be referenced elsewhere purely for audit purposes —
-    as the creator of other users (created_by) or the granter of
-    someone else's company-code access (granted_by). Those links are
-    informational only, so they're cleared rather than blocking the
-    delete. Their own invite/reset tokens are removed outright, and
-    their own company-code grants cascade via the ORM relationship.
+    as the creator of other users (created_by), the granter of someone
+    else's company-code access (granted_by), or who ran an analysis,
+    resolved an issue, made or approved a correction, or checked a PAN.
+    Those links are informational only, so they're cleared (the rows
+    themselves are kept) rather than blocking the delete. Their own
+    invite/reset tokens and notification read marks are removed outright,
+    and their own company-code grants cascade via the ORM relationship.
     """
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -255,9 +299,19 @@ def delete_user(
     if user.id == admin_user.id:
         raise HTTPException(status_code=400, detail="You cannot delete your own account")
 
-    db.query(User).filter(User.created_by == user_id).update({"created_by": None})
-    db.query(CompanyCodeAccess).filter(CompanyCodeAccess.granted_by == user_id).update({"granted_by": None})
+    audit_links = (
+        (User, User.created_by),
+        (CompanyCodeAccess, CompanyCodeAccess.granted_by),
+        (RuleRun, RuleRun.run_by),
+        (TrackedIssue, TrackedIssue.resolved_by),
+        (CorrectionGroup, CorrectionGroup.created_by),
+        (CorrectionGroup, CorrectionGroup.status_changed_by),
+        (PanVerification, PanVerification.checked_by),
+    )
+    for model, column in audit_links:
+        db.query(model).filter(column == user_id).update({column.key: None}, synchronize_session=False)
     db.query(PasswordSetupToken).filter(PasswordSetupToken.user_id == user_id).delete()
+    db.query(NotificationRead).filter(NotificationRead.user_id == user_id).delete()
 
     db.delete(user)
     db.commit()

@@ -36,6 +36,11 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
+    @property
+    def invite_pending(self) -> bool:
+        """True until the user sets a password through the invite link."""
+        return self.hashed_password is None
+
     # Relationship: which company codes this user can access
     company_codes = relationship(
         "CompanyCodeAccess",

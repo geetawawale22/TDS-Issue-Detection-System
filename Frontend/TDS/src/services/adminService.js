@@ -21,6 +21,12 @@ const adminService = {
     return data
   },
 
+  /** New set-password link for a user who has not set a password yet (not emailed: the admin shares it). Returns { invite_url, expires_in_hours }. */
+  async getInviteLink(userId) {
+    const { data } = await api.post(`/admin/users/${userId}/invite-link`)
+    return data
+  },
+
   /** payload: partial { full_name, email, role } — only provided fields are updated */
   async updateUser(userId, payload) {
     const { data } = await api.patch(`/admin/users/${userId}`, payload)

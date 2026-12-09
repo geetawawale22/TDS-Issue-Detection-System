@@ -23,8 +23,9 @@ logger = logging.getLogger(__name__)
 def login(login_data: LoginRequest, db: Session = Depends(get_db)):
     """
     Validates email/password and returns a JWT token on success.
+    The email is matched without regard to case.
     """
-    user = db.query(User).filter(User.email == login_data.email).first()
+    user = db.query(User).filter(func.lower(User.email) == str(login_data.email).lower()).first()
 
     if not user or user.hashed_password is None or not verify_password(login_data.password, user.hashed_password):
         raise HTTPException(
@@ -141,6 +142,10 @@ def set_password(payload: SetPasswordRequest, db: Session = Depends(get_db)):
     if user.hashed_password is not None:
         raise HTTPException(status_code=400, detail="This invite link has already been used")
 
+    problem = _password_problem(payload.new_password)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+
     user.hashed_password = hash_password(payload.new_password)
     user.is_active = True
     db.commit()
@@ -216,6 +221,10 @@ def reset_password(request: ResetPasswordRequest, db: Session = Depends(get_db))
         or payload.get("password_fingerprint") != password_fingerprint(user.hashed_password)
     ):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired password reset link")
+
+    problem = _password_problem(request.password)
+    if problem:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=problem)
 
     user.hashed_password = hash_password(request.password)
     db.commit()

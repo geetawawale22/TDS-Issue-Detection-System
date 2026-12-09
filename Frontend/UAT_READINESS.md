@@ -6,9 +6,9 @@ Work through it step by step; tick items as they are done.
 ## 1. Fix before UAT
 
 ### Deployment / config
-- [ ] No env file for the API address. `src/services/api.js:6` falls back to `http://<same-host>:8000`; over HTTPS every call is blocked as mixed content. Add `.env.production` (or `.env.uat`) with `VITE_API_BASE_URL`.
-- [ ] (Backend) CORS only allows origins on port 5173 over http (`backend/main.py:39-45`). A built app served from another port/domain cannot reach the API.
-- [ ] (Backend) `FRONTEND_URL` for invite/reset email links defaults to a hard-coded LAN IP (`backend/services/email_service.py:25`). Set it to the UAT address.
+- [x] No env file for the API address. `src/services/api.js:6` falls back to `http://<same-host>:8000`; over HTTPS every call is blocked as mixed content. Done 2026-12-09: `Frontend/TDS/.env.production` holds `VITE_API_BASE_URL` (still `REPLACE_ME`: fill in the UAT backend address); `vite build` stops while it is unset.
+- [x] (Backend) CORS only allows origins on port 5173 over http (`backend/main.py:39-45`). Done 2026-12-09: the address in `FRONTEND_URL` is allowed automatically; extra ones go in `CORS_ORIGINS` (comma-separated).
+- [x] (Backend) `FRONTEND_URL` for invite/reset email links defaulted to a hard-coded LAN IP. Done 2026-12-09: fallback is now `http://localhost:5173`, with a warning at startup when unset. Set it to the UAT address in `backend/.env`.
 - [ ] Web server must send unknown paths to `index.html` (refresh on `/dashboard`, email links to `/reset-password/:token`, `/set-password/:token`).
 - [ ] Serve the built `dist/` for UAT, not `vite dev` (much slower with large SAP pulls).
 

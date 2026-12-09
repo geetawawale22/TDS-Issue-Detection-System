@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import toast from 'react-hot-toast'
-import { Users, ShieldCheck, Plus, X, Pencil, Search, RotateCcw, Trash2, Plug } from 'lucide-react'
+import { Users, ShieldCheck, Plus, X, Pencil, Search, RotateCcw, Trash2, Plug, Link2, Copy } from 'lucide-react'
 import StatusBadge from '@/components/Common/StatusBadge'
 import { useAuth } from '@/context/AuthContext'
 import adminService from '@/services/adminService'
@@ -44,6 +44,8 @@ export default function Settings() {
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [editingUser, setEditingUser] = useState(null)
   const [deletingUser, setDeletingUser] = useState(null)
+  // Set-password link for the admin to copy: { name, email, url, expiresInHours, emailFailed }
+  const [inviteLink, setInviteLink] = useState(null)
   const [busyUserId, setBusyUserId] = useState(null)
   const [userSearch, setUserSearch] = useState('')
   const [userStatusFilter, setUserStatusFilter] = useState('all')
@@ -93,7 +95,10 @@ export default function Settings() {
       }
 
       if (created.invite_email_sent === false) {
-        toast.error(MESSAGES.INVITE_EMAIL_FAILED)
+        // Email broken: show the link so the admin can send it by hand.
+        setInviteLink({
+          name: created.full_name, email: created.email, url: created.invite_url, emailFailed: true,
+        })
       } else {
         toast.success(MESSAGES.USER_CREATED)
       }
@@ -116,6 +121,20 @@ export default function Settings() {
       }
       toast.success(MESSAGES.ACTIVATION_UPDATED(u.full_name, !u.is_active))
       loadUsers()
+    } catch (err) {
+      toast.error(err.message || MESSAGES.UNEXPECTED_ERROR)
+    } finally {
+      setBusyUserId(null)
+    }
+  }
+
+  async function handleGetInviteLink(u) {
+    setBusyUserId(u.id)
+    try {
+      const data = await adminService.getInviteLink(u.id)
+      setInviteLink({
+        name: u.full_name, email: u.email, url: data.invite_url, expiresInHours: data.expires_in_hours, emailFailed: false,
+      })
     } catch (err) {
       toast.error(err.message || MESSAGES.UNEXPECTED_ERROR)
     } finally {
@@ -265,7 +284,21 @@ export default function Settings() {
                   })}
                 </div>
 
-                <StatusBadge label={u.is_active ? 'Active' : 'Deactivated'} tone={u.is_active ? 'success' : 'warning'} />
+                {u.invite_pending ? (
+                  <StatusBadge label="Invite pending" tone="info" />
+                ) : (
+                  <StatusBadge label={u.is_active ? 'Active' : 'Deactivated'} tone={u.is_active ? 'success' : 'warning'} />
+                )}
+                {u.invite_pending && (
+                  <button
+                    className="btn btn-outline btn-sm"
+                    title="Get a set-password link to send to this user"
+                    disabled={busyUserId === u.id}
+                    onClick={() => handleGetInviteLink(u)}
+                  >
+                    <Link2 size={12} />Invite link
+                  </button>
+                )}
                 <button
                   className="btn btn-icon btn-sm"
                   title="Edit user"
@@ -332,6 +365,8 @@ export default function Settings() {
         />
       )}
 
+      {inviteLink && <InviteLinkModal invite={inviteLink} onClose={() => setInviteLink(null)} />}
+
       {/* Same dialog style as Logout, instead of the browser's own confirm box. */}
       {deletingUser && (
         <div className="modal-overlay">
@@ -352,6 +387,56 @@ export default function Settings() {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+function InviteLinkModal({ invite, onClose }) {
+  const inputRef = useRef(null)
+
+  async function handleCopy() {
+    try {
+      // The Clipboard API exists only on HTTPS or localhost; a UAT server on
+      // plain http falls back to the older copy command on the selected text.
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(invite.url)
+      } else {
+        inputRef.current?.select()
+        if (!document.execCommand('copy')) throw new Error('copy failed')
+      }
+      toast.success(MESSAGES.INVITE_LINK_COPIED)
+    } catch {
+      inputRef.current?.select()
+      toast.error(MESSAGES.INVITE_LINK_COPY_FAILED)
+    }
+  }
+
+  return (
+    <div className="modal-overlay">
+      <div className="settings-card modal-card" style={{ width: 'min(520px, 100%)' }} role="dialog" aria-labelledby="invite-link-title">
+        <h3 className="settings-card-title" id="invite-link-title">Invite link</h3>
+        <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: '4px 0 10px', lineHeight: 1.5 }}>
+          {invite.emailFailed && <>{MESSAGES.INVITE_EMAIL_FAILED}<br /></>}
+          Send this link to <strong style={{ color: 'var(--color-text)' }}>{invite.name}</strong> ({invite.email}) so
+          they can set their password. It works once{invite.expiresInHours ? ` and expires in ${invite.expiresInHours} hours` : ''}.
+          Anyone with the link can set the password, so send it only to this user.
+        </p>
+        <input
+          ref={inputRef}
+          className="settings-input"
+          readOnly
+          value={invite.url}
+          onFocus={(e) => e.target.select()}
+          style={{ width: '100%', fontFamily: 'monospace', fontSize: 11.5 }}
+          aria-label="Invite link"
+        />
+        <div className="modal-actions">
+          <button type="button" className="btn btn-primary" onClick={handleCopy}>
+            <Copy size={14} />Copy link
+          </button>
+          <button type="button" className="btn btn-outline" onClick={onClose}>Close</button>
+        </div>
+      </div>
     </div>
   )
 }
