@@ -78,3 +78,59 @@
   border-color: var(--color-primary);
   color: var(--color-primary);
 }
+
+/* Single-choice dropdown with a search box (components/Common/SearchableSelect.jsx).
+   The search box stays put while the options scroll under it. */
+.searchable-select-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: min(320px, calc(100vh - 200px));
+}
+
+.searchable-select-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 2px 4px;
+  padding: 0 8px;
+  height: 30px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.searchable-select-search:focus-within { border-color: var(--color-primary); }
+
+.searchable-select-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.searchable-select-options {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.searchable-select-options .case-filter-menu-option {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.searchable-select-options .case-filter-menu-option.is-focused { background: #F1F5F9; }
+.searchable-select-options .case-filter-menu-option.is-active { background: #EEF2FF; color: var(--color-primary); font-weight: 600; }
+
+.searchable-select-note {
+  padding: 8px 9px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}

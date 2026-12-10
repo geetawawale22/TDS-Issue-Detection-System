@@ -11,6 +11,7 @@ import { clearUpload } from '@/redux/slices/issuesSlice'
 import { loadCorrectionRegister } from '@/redux/correctionRegister'
 import issuesService from '@/services/issuesService'
 import { resumeSapAnalysisJob } from '@/utils/sapAnalysisJob'
+import { formatDateTime } from '@/utils/utils'
 import './AppLayout.css'
 
 const MOBILE_BREAKPOINT = 768
@@ -57,6 +58,29 @@ export default function AppLayout() {
         // Backend unreachable: keep the copy rather than blank the page.
       })
   }, [cachedRunId, dispatch])
+
+  // "Last analysed": the newest run's date and time from the server, so it is
+  // right after a reload, on another machine, and for scheduled SAP pulls.
+  // Re-read when the company changes, after a new run, and on coming back to the tab.
+  const selectedCompanyCode = useSelector((s) => s.app.selectedCompanyCode)
+  useEffect(() => {
+    let cancelled = false
+    const load = () => {
+      issuesService.getLastRun(selectedCompanyCode || '')
+        .then((run) => {
+          if (cancelled) return
+          dispatch(setLastSyncTime(run?.createdAt ? formatDateTime(run.createdAt) : 'Not yet'))
+        })
+        .catch(() => { /* backend unreachable: keep what is shown */ })
+    }
+    load()
+    const onVisible = () => { if (document.visibilityState === 'visible') load() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      cancelled = true
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [dispatch, selectedCompanyCode, cachedRunId])
 
   useEffect(() => {
     function handleResize() {

@@ -138,6 +138,13 @@ export default function Reports() {
   )
   const hasFilters = Object.keys(EMPTY_FILTERS).some((key) => String(filters[key]) !== String(defaultFilters[key]))
   const setFilter = (key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value }))
+  // Date range and Month are one filter: only one of them applies at a time.
+  const [periodMode, setPeriodMode] = useState(() => (filters.month ? 'month' : 'date'))
+  const changePeriodMode = (mode) => {
+    setPeriodMode(mode)
+    // Drop the other mode's values so they don't keep filtering out of sight.
+    setFilters((prev) => (mode === 'month' ? { ...prev, dateFrom: '', dateTo: '' } : { ...prev, month: '' }))
+  }
 
   const issues = useMemo(() => allIssues.filter((r) => matchesFilters(r, filters)), [allIssues, filters])
   const categoryTabList = useMemo(() => categoryTabs(savedCategory.data), [savedCategory.data])
@@ -273,17 +280,29 @@ export default function Reports() {
             />
           </div>
           <label className="reports-filter-control">
-            <span>From Date</span>
-            <DateInput value={filters.dateFrom} onChange={(value) => setFilters((prev) => ({ ...prev, dateFrom: value, dateTo: value && prev.dateTo && prev.dateTo < value ? '' : prev.dateTo }))} />
+            <span>Filter By</span>
+            <select className="filter-select" value={periodMode} onChange={(e) => changePeriodMode(e.target.value)}>
+              <option value="date">Date Range</option>
+              <option value="month">Month</option>
+            </select>
           </label>
-          <label className="reports-filter-control">
-            <span>To Date</span>
-            <DateInput value={filters.dateTo} min={filters.dateFrom || undefined} onChange={(value) => setFilters((prev) => ({ ...prev, dateTo: value }))} />
-          </label>
-          <label className="reports-filter-control">
-            <span>Month</span>
-            <DateInput type="month" value={filters.month} onChange={(value) => setFilters((prev) => ({ ...prev, month: value }))} />
-          </label>
+          {periodMode === 'date' ? (
+            <>
+              <label className="reports-filter-control">
+                <span>From Date</span>
+                <DateInput value={filters.dateFrom} onChange={(value) => setFilters((prev) => ({ ...prev, month: '', dateFrom: value, dateTo: value && prev.dateTo && prev.dateTo < value ? '' : prev.dateTo }))} />
+              </label>
+              <label className="reports-filter-control">
+                <span>To Date</span>
+                <DateInput value={filters.dateTo} min={filters.dateFrom || undefined} onChange={(value) => setFilters((prev) => ({ ...prev, month: '', dateTo: value }))} />
+              </label>
+            </>
+          ) : (
+            <label className="reports-filter-control reports-filter-control-wide">
+              <span>Month</span>
+              <DateInput type="month" value={filters.month} onChange={(value) => setFilters((prev) => ({ ...prev, month: value, dateFrom: '', dateTo: '' }))} />
+            </label>
+          )}
           <label className="reports-filter-control">
             <span>Vendor Code</span>
             <select className="filter-select" value={filters.vendorCode} onChange={setFilter('vendorCode')}>

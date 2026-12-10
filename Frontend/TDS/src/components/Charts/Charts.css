@@ -235,6 +235,14 @@
 .monthly-trend-tooltip-value { line-height: 1.7; }
 .monthly-trend-tooltip-value--issues { color: #E01330; }
 .monthly-trend-tooltip-value--resolved { color: #10B981; }
+.monthly-trend-tooltip-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
 .monthly-trend-tooltip-action {
   margin-top: 6px;
   padding: 4px 7px;

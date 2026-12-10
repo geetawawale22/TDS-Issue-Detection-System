@@ -1033,6 +1033,9 @@
   overflow-y: auto;
 }
 
+/* A dialog floats above the page, so it gets a deeper shadow than a page card. */
+.modal-overlay .modal-card { box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18); }
+
 .modal-actions {
   margin-top: 16px;
   display: flex;
@@ -1326,3 +1329,76 @@
 .date-input-month-grid button:hover:not(:disabled) { background: rgba(224,19,48,0.08); }
 .date-input-month-grid button.is-selected { background: var(--color-primary); color: #fff; }
 .date-input-month-grid button:disabled { color: #A0AEC0; cursor: not-allowed; }
+
+/* ── Card, field rows and inputs (Settings page and the navbar dialogs) ──
+   Kept here, not in Settings.css: Logout / My Profile / Change Password open
+   on every page, and Settings.css only loads once Settings has been opened. */
+.settings-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius);
+  padding: 20px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.settings-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
+  margin-bottom: 16px;
+}
+
+.settings-field-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.settings-field-row:last-of-type { border-bottom: none; }
+
+.settings-field-label {
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+  width: 140px;
+  flex-shrink: 0;
+}
+
+.settings-input {
+  flex: 1;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--border-radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: 12.5px;
+  font-family: var(--font-sans);
+  color: var(--color-text);
+  outline: none;
+  transition: border-color 150ms;
+}
+
+.settings-input:focus { border-color: var(--color-primary); }
+.settings-input:disabled { opacity: 0.6; background: var(--color-bg); }
+
+.settings-input.error { border-color: var(--color-danger); }
+
+.form-error {
+  display: block;
+  font-size: 11px;
+  color: var(--color-danger);
+  margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .settings-field-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .settings-field-label { width: auto; }
+}

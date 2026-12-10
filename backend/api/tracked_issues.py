@@ -482,6 +482,23 @@ def list_rule_runs(
     return [_run_dict(run) for run in rows]
 
 
+@router.get("/last-run")
+def last_rule_run(
+    company_code: str = "",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """When the newest analysis ran (upload, SAP API or scheduled) for the
+    companies on screen — the header's "Last analysed" time."""
+    latest = _latest_run(db, _codes_in_view(current_user, db, company_code))
+    if latest is None:
+        return {"createdAt": None, "source": None}
+    return {
+        "createdAt": latest.created_at.isoformat() if latest.created_at else None,
+        "source": latest.source,
+    }
+
+
 @router.get("/runs/{run_id}/exists")
 def rule_run_exists(
     run_id: int,

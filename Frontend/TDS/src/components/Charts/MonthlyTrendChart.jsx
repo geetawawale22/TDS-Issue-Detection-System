@@ -6,7 +6,7 @@ import { useSelector } from 'react-redux'
 import { useNavigate } from 'react-router-dom'
 import { selectMonthlyTrend, selectSectionMonthlyTrend } from '@/redux/slices/issuesSlice'
 import { SECTION_TREND_OTHERS } from '@/utils/liveAnalytics'
-import { formatMonth } from '@/utils/utils'
+import { MonthTick, chartMonthLabel } from './monthAxis'
 import './Charts.css'
 
 const VIEWS = [
@@ -14,10 +14,11 @@ const VIEWS = [
   { key: 'section', label: 'By Section' },
   { key: 'compare', label: 'Compare' },
 ]
-const SECTION_COLORS = ['#2F6FDE', '#E0892B', '#12A190', '#8B5CD6', '#D9488F', '#A3AAB8']
-const COMPARE_COLORS = { a: '#9DB8EA', b: '#2F6FDE' }
+// App theme (brand red), dark to light; the last colour (grey) is "Others".
+const SECTION_COLORS = ['#7A0E1F', '#B5162B', '#E01330', '#F0677A', '#F8B4BF', '#CBD5E1']
+const COMPARE_COLORS = { a: '#F8B4BF', b: '#E01330' }
 
-const monthLabel = (row) => (row?.monthKey ? formatMonth(row.monthKey) : row?.month || '')
+const monthLabel = (row) => (row?.monthKey ? chartMonthLabel(row.monthKey) : row?.month || '')
 const sectionColor = (sections, section) => (section === SECTION_TREND_OTHERS
   ? SECTION_COLORS[SECTION_COLORS.length - 1]
   : SECTION_COLORS[sections.indexOf(section) % (SECTION_COLORS.length - 1)])
@@ -84,7 +85,8 @@ export default function MonthlyTrendChart({ onMonthClick, height = 200 }) {
       <div className="monthly-trend-tooltip">
         <div className="monthly-trend-tooltip-month">{monthLabel(point)} · {point.total} issues</div>
         {[...sections].reverse().filter((section) => point[section]).map((section) => (
-          <div key={section} className="monthly-trend-tooltip-value" style={{ color: sectionColor(sections, section) }}>
+          <div key={section} className="monthly-trend-tooltip-value">
+            <i className="monthly-trend-tooltip-swatch" style={{ background: sectionColor(sections, section) }} />
             {section}: {point[section]}
           </div>
         ))}
@@ -118,7 +120,7 @@ export default function MonthlyTrendChart({ onMonthClick, height = 200 }) {
             </linearGradient>
           </defs>
           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
-          <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#E5E7EB' }} tickLine={false} />
+          <XAxis dataKey="monthKey" tick={<MonthTick />} height={34} interval={0} axisLine={{ stroke: '#E5E7EB' }} tickLine={false} />
           <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
           <Tooltip content={renderTotalTooltip} cursor={{ stroke: '#E5E7EB' }} />
           <Legend iconType="circle" iconSize={8} formatter={(v) => <span style={{ fontSize: 11, color: '#64748B' }}>{v}</span>} />
@@ -135,7 +137,7 @@ export default function MonthlyTrendChart({ onMonthClick, height = 200 }) {
       <ResponsiveContainer width="100%" height={height}>
         <BarChart data={months} margin={{ top: 14, right: 4, left: -20, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
-          <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#E5E7EB' }} tickLine={false} />
+          <XAxis dataKey="monthKey" tick={<MonthTick />} height={34} interval={0} axisLine={{ stroke: '#E5E7EB' }} tickLine={false} />
           <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} allowDecimals={false} />
           <Tooltip content={renderSectionTooltip} cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }} />
           <Legend iconType="square" iconSize={8} formatter={(v) => <span style={{ fontSize: 11, color: '#64748B' }}>{v}</span>} />

@@ -1,7 +1,7 @@
 import toast from 'react-hot-toast'
 import { uploadSucceeded } from '@/redux/slices/issuesSlice'
 import { setDataSourceLabel, setLastSyncTime, setSyncStatus, setFinancialYear } from '@/redux/slices/appSlice'
-import { dominantFinancialYear } from '@/utils/utils'
+import { dominantFinancialYear, formatDateTime } from '@/utils/utils'
 
 /**
  * Load a TDS analysis result (Excel upload or SAP data API) into the app so
@@ -14,7 +14,7 @@ export function applyAnalysisResult(dispatch, result, sourceLabel) {
   const financialYear = dominantFinancialYear(result.validationRows || []) || result.financialYear
   if (financialYear) dispatch(setFinancialYear(financialYear))
   dispatch(setSyncStatus('synced'))
-  dispatch(setLastSyncTime('Just now'))
+  dispatch(setLastSyncTime(formatDateTime(new Date())))
   dispatch(setDataSourceLabel(sourceLabel))
 
   const stats = result.stats || {}

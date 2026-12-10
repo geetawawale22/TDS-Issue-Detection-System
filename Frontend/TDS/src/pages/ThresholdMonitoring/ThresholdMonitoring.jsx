@@ -12,7 +12,9 @@ import {
   selectLdcUtilization,
 } from '@/redux/slices/issuesSlice'
 import { fetchLdcCertificates } from '@/services/ldcService'
-import { formatCurrency, formatDate, formatMonth } from '@/utils/utils'
+import { formatCurrency, formatDate } from '@/utils/utils'
+import { MonthTick, chartMonthLabel } from '@/components/Charts/monthAxis'
+import { WrappedXTick } from '@/components/Charts/wrappedTick'
 import { downloadCsv } from '@/utils/csvExport'
 import { Bar, BarChart, CartesianGrid, LabelList, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import SearchInput from '@/components/Common/SearchInput'
@@ -299,8 +301,7 @@ export default function ThresholdMonitoring() {
 
     const cumulative = Object.fromEntries(keys.map((key) => [key, 0]))
     const data = sortedMonths.map((row) => {
-      // Label from the key, so months saved by older runs ("Dec 26") show as mm-yyyy too.
-      const next = { month: formatMonth(row.monthKey) || row.month, monthKey: row.monthKey }
+      const next = { month: row.month, monthKey: row.monthKey }
       for (const key of keys) {
         cumulative[key] += Number(row[key] || 0)
         next[key] = toCrore(cumulative[key])
@@ -329,7 +330,14 @@ export default function ThresholdMonitoring() {
       <ResponsiveContainer width="100%" height={height}>
         <BarChart data={data} margin={{ top: expanded ? 18 : 2, right: 4, left: -10, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
-          <XAxis dataKey="certificate" tick={{ fontSize: expanded ? 11 : 10, fill: '#64748B', fontFamily: 'JetBrains Mono' }} axisLine={{ stroke: '#E5E7EB' }} tickLine={false} interval={0} />
+          <XAxis
+            dataKey="certificate"
+            tick={(props) => <WrappedXTick {...props} fontSize={expanded ? 11 : 10} maxLines={2} mono />}
+            height={34}
+            axisLine={{ stroke: '#E5E7EB' }}
+            tickLine={false}
+            interval={0}
+          />
           <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
           <Tooltip
             contentStyle={tooltipStyle}
@@ -370,9 +378,10 @@ export default function ThresholdMonitoring() {
       <ResponsiveContainer width="100%" height={height}>
         <LineChart data={series.data} margin={{ top: 2, right: 10, left: -10, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
-          <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#E5E7EB' }} tickLine={false} />
+          {/* Labelled from the month key, so months saved by older runs show the same way. */}
+          <XAxis dataKey="monthKey" tick={<MonthTick />} height={34} interval={0} axisLine={{ stroke: '#E5E7EB' }} tickLine={false} />
           <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
-          <Tooltip contentStyle={tooltipStyle} formatter={crTooltip} cursor={{ stroke: '#E5E7EB' }} />
+          <Tooltip contentStyle={tooltipStyle} formatter={crTooltip} labelFormatter={chartMonthLabel} cursor={{ stroke: '#E5E7EB' }} />
           <Legend wrapperStyle={{ fontSize: 11 }} />
           {series.keys.map((key, index) => (
             <Line

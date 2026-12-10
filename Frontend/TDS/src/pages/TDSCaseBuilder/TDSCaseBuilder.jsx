@@ -413,7 +413,8 @@ export default function TDSCaseBuilder() {
   }, [ledgerRows, issueRows, validationRows])
 
   // A Dashboard click arrives as /issues?view=…&type=…: open the Issues tab with
-  // exactly those filters. A plain /issues keeps whatever is already selected.
+  // exactly those filters (a chart click adds tab=open-issues: Open Issues · All
+  // Runs instead). A plain /issues keeps whatever is already selected.
   useEffect(() => {
     if (!searchParams.toString()) return
     dispatch(resetFilters())
@@ -431,7 +432,8 @@ export default function TDSCaseBuilder() {
     if (vendor) dispatch(setVendorFilter(vendor))
     if (search) dispatch(setSearchQuery(search))
     dispatch(setIssueDateRange(linkedDateRange(searchParams)))
-    applyQuickFilter('issues', 'issues-all')
+    if (searchParams.get('tab') === 'open-issues') applyQuickFilter('open-issues', 'open-issues')
+    else applyQuickFilter('issues', 'issues-all')
   }, [dispatch, searchParams])
 
   useEffect(() => {

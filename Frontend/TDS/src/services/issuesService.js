@@ -38,6 +38,12 @@ const issuesService = {
     return data
   },
 
+  /** When the newest analysis ran for the company on screen ({ createdAt: null } if never). */
+  async getLastRun(companyCode = '') {
+    const { data } = await api.get('/tracked-issues/last-run', { params: { company_code: companyCode || '' }, skipGlobalLoader: true })
+    return data
+  },
+
   /** Whether a rule run is still saved (false once clear_analysis.py wiped it). */
   async ruleRunExists(runId) {
     const { data } = await api.get(`/tracked-issues/runs/${runId}/exists`, { skipGlobalLoader: true })

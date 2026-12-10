@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import DateInput from '@/components/Common/DateInput'
+import SearchableSelect from '@/components/Common/SearchableSelect'
 import { useDispatch, useSelector } from 'react-redux'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -24,6 +25,10 @@ import {
 import '@/components/Common/Common.css'
 import './Dashboard.css'
 
+// A click on a chart bar / point opens Open Issues · All Runs (TDS Analysis)
+// with that bar's filter plus the Dashboard's own filters.
+const OPEN_ISSUES_TAB = 'open-issues'
+
 export default function Dashboard() {
   const [expandedChart, setExpandedChart] = useState(null)
   const navigate = useNavigate()
@@ -40,6 +45,10 @@ export default function Dashboard() {
   const sections = useSelector(selectDashboardSections)
   const vendorCodeOptions = useSelector(selectDashboardVendorCodeOptions)
   const trackingRunId = useSelector((s) => s.issues.uploadMeta?.tracking?.runId ?? null)
+  const vendorSelectOptions = useMemo(() => vendorCodeOptions.map(({ vendorCode, supplierName }) => (
+    [vendorCode, supplierName ? `${vendorCode} (${supplierName})` : vendorCode]
+  )), [vendorCodeOptions])
+  const sectionSelectOptions = useMemo(() => sections.map((section) => [section, section]), [sections])
 
   const tdsDeductionCounts = useSelector(selectDashboardTdsDeductionCounts)
   const {
@@ -167,22 +176,22 @@ export default function Dashboard() {
     issuesType: {
       title: 'Issues by Type',
       subtitle: usesTrackedIssues ? 'All runs · open and resolved' : isLive ? 'From latest SAP analysis' : 'Distribution by issue type',
-      render: (props = {}) => <IssuesByTypeChart {...props} onBarClick={(row) => navigateToIssues({ type: row.type })} />,
+      render: (props = {}) => <IssuesByTypeChart {...props} onBarClick={(row) => navigateToIssues({ tab: OPEN_ISSUES_TAB, type: row.type })} />,
     },
     sectionHealth: {
       title: 'Section-wise Compliance Health',
       subtitle: 'Issue count by TDS section',
-      render: (props = {}) => <SectionComplianceChart {...props} onSectionClick={(row) => navigateToIssues({ section: row.section })} />,
+      render: (props = {}) => <SectionComplianceChart {...props} onSectionClick={(row) => navigateToIssues({ tab: OPEN_ISSUES_TAB, section: row.section })} />,
     },
     monthlyTrend: {
       title: 'Monthly Trend',
       subtitle: isLive ? 'Issues by posting month (Apr → Mar), total or by section' : 'Issues found vs. resolved',
-      render: (props = {}) => <MonthlyTrendChart {...props} onMonthClick={(row) => navigateToIssues(row.section ? { month: row.monthKey, section: row.section } : { month: row.monthKey })} />,
+      render: (props = {}) => <MonthlyTrendChart {...props} onMonthClick={(row) => navigateToIssues({ tab: OPEN_ISSUES_TAB, month: row.monthKey, ...(row.section ? { section: row.section } : {}) })} />,
     },
     topVendors: {
       title: 'Top Vendors with Issues',
       subtitle: usesTrackedIssues ? 'Highest issue counts across all runs' : isLive ? 'Highest issue counts in this run' : 'Highest open issue counts',
-      render: (props = {}) => <TopVendorsChart {...props} onBarClick={(row) => navigateToIssues({ vendor: row.vendor })} />,
+      render: (props = {}) => <TopVendorsChart {...props} onBarClick={(row) => navigateToIssues({ tab: OPEN_ISSUES_TAB, vendor: row.vendor })} />,
     },
   }
   const expandedChartConfig = expandedChart ? chartDefinitions[expandedChart] : null
@@ -372,34 +381,29 @@ export default function Dashboard() {
               />
             </label>
           )}
-          <label className="dashboard-filter-control">
+          {/* div, not label: the dropdown holds its own search box and buttons. */}
+          <div className="dashboard-filter-control">
             <span>Vendor Code</span>
-            <select
-              className="filter-select"
+            <SearchableSelect
+              aria-label="Vendor Code"
+              allLabel="All Vendor Codes"
+              placeholder="Search code or vendor name…"
+              options={vendorSelectOptions}
               value={dashboardVendorCodeFilter}
-              onChange={(e) => dispatch(setDashboardVendorCodeFilter(e.target.value))}
-            >
-              <option value="all">All Vendor Codes</option>
-              {vendorCodeOptions.map(({ vendorCode, supplierName }) => (
-                <option key={vendorCode} value={vendorCode}>
-                  {supplierName ? `${vendorCode} (${supplierName})` : vendorCode}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="dashboard-filter-control">
+              onChange={(value) => dispatch(setDashboardVendorCodeFilter(value))}
+            />
+          </div>
+          <div className="dashboard-filter-control">
             <span>Section</span>
-            <select
-              className="filter-select"
+            <SearchableSelect
+              aria-label="Section"
+              allLabel="All Sections"
+              placeholder="Search section…"
+              options={sectionSelectOptions}
               value={dashboardSectionFilter}
-              onChange={(e) => dispatch(setDashboardSectionFilter(e.target.value))}
-            >
-              <option value="all">All Sections</option>
-              {sections.map((section) => (
-                <option key={section} value={section}>{section}</option>
-              ))}
-            </select>
-          </label>
+              onChange={(value) => dispatch(setDashboardSectionFilter(value))}
+            />
+          </div>
           <label className="dashboard-filter-control">
             <span>TDS Deduction</span>
             <select

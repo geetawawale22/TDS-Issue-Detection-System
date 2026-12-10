@@ -1,6 +1,7 @@
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useSelector } from 'react-redux'
 import { selectIssuesByType } from '@/redux/slices/issuesSlice'
+import { WrappedXTick, WrappedYTick } from './wrappedTick'
 import './Charts.css'
 
 const BAR_DARK = [224, 19, 48]
@@ -76,7 +77,9 @@ export default function IssuesByTypeChart({ onBarClick, height = 200, expanded =
             dataKey="type"
             width={300}
             interval={0}
-            tick={{ fontSize: 12, fill: '#334155' }}
+            tick={(props) => (
+              <WrappedYTick {...props} fontSize={12} color="#334155" onClick={onBarClick ? (_, index) => onBarClick(data[index]) : undefined} />
+            )}
             axisLine={{ stroke: '#E5E7EB' }}
             tickLine={false}
           />
@@ -104,15 +107,17 @@ export default function IssuesByTypeChart({ onBarClick, height = 200, expanded =
 
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <BarChart data={data} margin={{ top: 2, right: 8, left: -20, bottom: 28 }}>
+      <BarChart data={data} margin={{ top: 2, right: 8, left: -20, bottom: 0 }}>
         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
         <XAxis
           dataKey="shortType"
-          tick={{ fontSize: 10, fill: '#64748B' }}
+          tick={(props) => (
+            <WrappedXTick {...props} maxLines={3} onClick={onBarClick ? (_, index) => onBarClick(data[index]) : undefined} />
+          )}
           axisLine={{ stroke: '#E5E7EB' }}
           tickLine={false}
           interval={0}
-          height={34}
+          height={46}
         />
         <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} allowDecimals={false} />
         <Tooltip
