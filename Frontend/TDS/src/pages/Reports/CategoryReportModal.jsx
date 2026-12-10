@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { X, Download, FileSpreadsheet } from 'lucide-react'
 import DataTable from '@/components/Common/DataTable'
 import SearchInput from '@/components/Common/SearchInput'
+import DateInput from '@/components/Common/DateInput'
 import ExportPeriodDialog from '@/components/Common/ExportPeriodDialog'
 import StatusBadge from '@/components/Common/StatusBadge'
 import reportsService, { reportParams } from '@/services/reportsService'
@@ -156,21 +157,16 @@ export default function CategoryReportModal({ title, description, scope, summary
               <select className="filter-select" value={dateField} onChange={(e) => setDateField(e.target.value)} aria-label="Date to filter on">
                 {DATE_BASES.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
               </select>
-              <input
-                className="filter-input"
-                type="date"
+              <DateInput
                 value={dateFrom}
-                max={dateTo || undefined}
-                onChange={(e) => setDateFrom(e.target.value)}
+                onChange={(value) => { setDateFrom(value); if (value && dateTo && dateTo < value) setDateTo('') }}
                 aria-label="From date"
               />
               <span className="report-muted">to</span>
-              <input
-                className="filter-input"
-                type="date"
+              <DateInput
                 value={dateTo}
                 min={dateFrom || undefined}
-                onChange={(e) => setDateTo(e.target.value)}
+                onChange={setDateTo}
                 aria-label="To date"
               />
               {hasDateRange && (

@@ -224,9 +224,14 @@ const issuesSlice = createSlice({
       state.issueDateFromFilter = action.payload.from
       state.issueDateToFilter = action.payload.to
     },
-    setDashboardDateFromFilter:   (state, action) => { state.dashboardDateFromFilter   = action.payload },
-    setDashboardDateToFilter:     (state, action) => { state.dashboardDateToFilter     = action.payload },
-    setDashboardMonthFilter:      (state, action) => { state.dashboardMonthFilter      = action.payload },
+    // Date range and Month are one filter: setting one clears the other.
+    setDashboardDateFromFilter:   (state, action) => { state.dashboardDateFromFilter   = action.payload; state.dashboardMonthFilter = '' },
+    setDashboardDateToFilter:     (state, action) => { state.dashboardDateToFilter     = action.payload; state.dashboardMonthFilter = '' },
+    setDashboardMonthFilter:      (state, action) => {
+      state.dashboardMonthFilter = action.payload
+      state.dashboardDateFromFilter = ''
+      state.dashboardDateToFilter = ''
+    },
     setDashboardVendorCodeFilter: (state, action) => { state.dashboardVendorCodeFilter = action.payload },
     setDashboardVendorNameFilter: (state, action) => { state.dashboardVendorNameFilter = action.payload },
     setDashboardSectionFilter:    (state, action) => { state.dashboardSectionFilter    = action.payload },

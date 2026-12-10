@@ -12,7 +12,7 @@ import {
   selectLdcUtilization,
 } from '@/redux/slices/issuesSlice'
 import { fetchLdcCertificates } from '@/services/ldcService'
-import { formatCurrency, formatDate } from '@/utils/utils'
+import { formatCurrency, formatDate, formatMonth } from '@/utils/utils'
 import { downloadCsv } from '@/utils/csvExport'
 import { Bar, BarChart, CartesianGrid, LabelList, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import SearchInput from '@/components/Common/SearchInput'
@@ -299,7 +299,8 @@ export default function ThresholdMonitoring() {
 
     const cumulative = Object.fromEntries(keys.map((key) => [key, 0]))
     const data = sortedMonths.map((row) => {
-      const next = { month: row.month, monthKey: row.monthKey }
+      // Label from the key, so months saved by older runs ("Dec 26") show as mm-yyyy too.
+      const next = { month: formatMonth(row.monthKey) || row.month, monthKey: row.monthKey }
       for (const key of keys) {
         cumulative[key] += Number(row[key] || 0)
         next[key] = toCrore(cumulative[key])

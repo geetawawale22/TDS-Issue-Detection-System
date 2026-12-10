@@ -21,7 +21,7 @@ PAN_FORMAT_REGEX = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
 
 
 def _format_display_date(value: date | None) -> str:
-    return value.strftime("%d/%m/%Y") if value else "—"
+    return value.strftime("%d-%m-%Y") if value else "—"
 
 with open(CONFIG_PATH, "r") as f:
     TDS_CONFIG = yaml.safe_load(f)
@@ -1685,7 +1685,7 @@ def threshold_period(section: Optional[str], posting_date: date) -> str:
     """
     section_config = SECTIONS.get(section or "") or {}
     if section_config.get("threshold_basis") == "monthly":
-        return posting_date.strftime("%b %Y")
+        return posting_date.strftime("%m-%Y")
     return f"FY {_get_financial_year(posting_date)}"
 
 

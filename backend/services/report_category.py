@@ -309,7 +309,8 @@ def _apply_resolution(row: dict[str, Any]) -> None:
         top_up = sum(_money(doc.get("tdsEffect", doc.get("tdsAmount"))) for doc in docs)
         corrected = round(posted + top_up, 2)
         dates = sorted({str(doc["postingDate"])[:10] for doc in docs if doc.get("postingDate")})
-        on_dates = f" on {', '.join(dates)}" if dates else ""
+        # yyyy-mm-dd sorts by date; shown as dd-mm-yyyy like every other date in the app.
+        on_dates = f" on {', '.join('-'.join(reversed(d.split('-'))) for d in dates)}" if dates else ""
         row.update({
             "reportTdsAmount": corrected,
             "deductedSection": row.get("applicableSection") or row.get("deductedSection"),

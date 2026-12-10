@@ -75,7 +75,7 @@ def _inr(value: Any) -> str:
 
 
 def _day(value: date | datetime | None) -> str:
-    return value.strftime("%d %b %Y") if value else ""
+    return value.strftime("%d-%m-%Y") if value else ""
 
 
 def _digest(items: Iterable[Any]) -> str:

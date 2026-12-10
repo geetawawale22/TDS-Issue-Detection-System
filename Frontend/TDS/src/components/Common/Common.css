@@ -1227,3 +1227,102 @@
   padding: 12px 20px 16px;
   border-top: 1px solid var(--color-border-light);
 }
+
+/* ---- DateInput: always dd-mm-yyyy, whatever the browser language ---- */
+.date-input {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.date-input:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(224,19,48,0.12);
+}
+.date-input.is-disabled { opacity: 0.6; cursor: not-allowed; }
+.date-input-display {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: inherit;
+  outline: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.date-input-text { font-variant-numeric: tabular-nums; }
+.date-input-placeholder { color: #A0AEC0; }
+.date-input-icon { flex: none; color: var(--color-text-muted); pointer-events: none; }
+.date-input-clear {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.date-input-clear:hover { background: var(--color-border); color: var(--color-text); }
+/* The browser's own box stays underneath, unseen, so its calendar opens under ours. */
+.date-input-native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.date-input-month-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 50;
+  width: 216px;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius-sm);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  cursor: default;
+}
+.date-input-month-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+}
+.date-input-month-head button,
+.date-input-month-grid button {
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--color-text);
+  cursor: pointer;
+  border-radius: var(--border-radius-sm);
+}
+.date-input-month-head button { display: inline-flex; padding: 4px; }
+.date-input-month-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.date-input-month-grid button { padding: 6px 0; font-size: 12px; }
+.date-input-month-head button:hover,
+.date-input-month-grid button:hover:not(:disabled) { background: rgba(224,19,48,0.08); }
+.date-input-month-grid button.is-selected { background: var(--color-primary); color: #fff; }
+.date-input-month-grid button:disabled { color: #A0AEC0; cursor: not-allowed; }

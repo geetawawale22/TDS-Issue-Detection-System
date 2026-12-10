@@ -9,6 +9,7 @@ import LiveDataBadge from '@/components/Common/LiveDataBadge'
 import ReportViewModal from '@/components/Common/ReportViewModal'
 import ExportPeriodDialog from '@/components/Common/ExportPeriodDialog'
 import MultiSelectFilter from '@/components/Common/MultiSelectFilter'
+import DateInput from '@/components/Common/DateInput'
 import CategoryReportModal from './CategoryReportModal'
 import IssueStatusReportModal from './IssueStatusReportModal'
 import { selectFyScopedIssues, selectIsLive } from '@/redux/slices/issuesSlice'
@@ -273,15 +274,15 @@ export default function Reports() {
           </div>
           <label className="reports-filter-control">
             <span>From Date</span>
-            <input className="filter-input" type="date" value={filters.dateFrom} onChange={setFilter('dateFrom')} />
+            <DateInput value={filters.dateFrom} onChange={(value) => setFilters((prev) => ({ ...prev, dateFrom: value, dateTo: value && prev.dateTo && prev.dateTo < value ? '' : prev.dateTo }))} />
           </label>
           <label className="reports-filter-control">
             <span>To Date</span>
-            <input className="filter-input" type="date" value={filters.dateTo} onChange={setFilter('dateTo')} />
+            <DateInput value={filters.dateTo} min={filters.dateFrom || undefined} onChange={(value) => setFilters((prev) => ({ ...prev, dateTo: value }))} />
           </label>
           <label className="reports-filter-control">
             <span>Month</span>
-            <input className="filter-input" type="month" value={filters.month} onChange={setFilter('month')} />
+            <DateInput type="month" value={filters.month} onChange={(value) => setFilters((prev) => ({ ...prev, month: value }))} />
           </label>
           <label className="reports-filter-control">
             <span>Vendor Code</span>

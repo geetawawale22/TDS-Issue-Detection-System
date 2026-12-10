@@ -290,7 +290,7 @@ def test_rent_threshold_is_per_month():
     breaches = check_threshold_breach(same_month)
     assert len(breaches) == 1
     assert breaches[0][1].category == "TDS Not Deducted — Threshold Crossed"
-    assert "Aug 2025" in breaches[0][1].message
+    assert "08-2025" in breaches[0][1].message
 
 
 def test_194r_threshold_is_twenty_thousand_per_year():
@@ -334,7 +334,7 @@ def test_corrected_short_deduction_goes_to_resolved_with_corrected_tds():
     assert row["deductedSection"] == "194C" and row["deductedRate"] == 2.0
     assert row["linkedDoc"] == "1009700010"
     assert row["issueCategory"] == "Short TDS Deducted — Amount Mismatch"
-    assert "corrected by 1009700010 on 2026-01-09" in row["remark"]
+    assert "corrected by 1009700010 on 09-01-2026" in row["remark"]
 
 
 def test_reversed_document_goes_to_resolved_with_nothing_applicable():

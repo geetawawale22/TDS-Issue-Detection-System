@@ -69,7 +69,7 @@ NEW_ACT_EFFECTIVE_DATE = date(2026, 4, 1)
 
 
 def _format_display_date(value: date | None) -> str:
-    return value.strftime("%d/%m/%Y") if value else "—"
+    return value.strftime("%d-%m-%Y") if value else "—"
 
 
 ALWAYS_VALIDATE_DOC_TYPES = {"RE", "KZ", "KR", "KG", "LQ"}
@@ -570,7 +570,7 @@ def _add_ldc_usage(row: dict[str, Any], txn, amount: float) -> None:
         month_key = txn.posting_date.strftime("%Y-%m")
         month_row = row["_monthlyUsage"].setdefault(month_key, {
             "monthKey": month_key,
-            "month": txn.posting_date.strftime("%b %y"),
+            "month": txn.posting_date.strftime("%m-%Y"),
             "used": 0.0,
             "transactions": 0,
         })

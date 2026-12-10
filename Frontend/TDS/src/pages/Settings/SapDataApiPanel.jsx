@@ -14,6 +14,7 @@ import {
 } from '@/utils/sapAnalysisJob'
 import { invalidateLdcPageCache } from '@/pages/LDCCompliance/LDCCompliance'
 import { downloadCsv } from '@/utils/csvExport'
+import DateInput from '@/components/Common/DateInput'
 import './SapDataApiPanel.css'
 
 const OTHER_TABLE = '__other__'
@@ -579,20 +580,16 @@ export default function SapDataApiPanel() {
               <>
                 <label className="sap-api-field">
                   <span>{spec.date.label} from</span>
-                  <input className="sap-api-control" type="date" value={filters.dateFrom}
-                    onChange={(e) => {
-                      const value = e.target.value
+                  <DateInput className="sap-api-control" value={filters.dateFrom}
+                    onChange={(value) => {
                       // A from-date past the to-date moves the to-date along (one-day range), instead of blocking it.
                       setFilters((f) => ({ ...f, dateFrom: value, dateTo: value && f.dateTo && value > f.dateTo ? value : f.dateTo }))
                     }} />
                 </label>
                 <label className="sap-api-field">
                   <span>{spec.date.label} to</span>
-                  <input className="sap-api-control" type="date" value={filters.dateTo}
-                    onChange={(e) => {
-                      const value = e.target.value
-                      setFilters((f) => ({ ...f, dateTo: value, dateFrom: value && f.dateFrom && value < f.dateFrom ? value : f.dateFrom }))
-                    }} />
+                  <DateInput className="sap-api-control" value={filters.dateTo} min={filters.dateFrom || undefined}
+                    onChange={(value) => setFilters((f) => ({ ...f, dateTo: value }))} />
                 </label>
               </>
             )}

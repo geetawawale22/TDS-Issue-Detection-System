@@ -199,6 +199,11 @@
   width: 100%;
 }
 
+/* Month takes the space of From + To Date so the other filters stay in place. */
+.dashboard-filter-control-wide {
+  grid-column: span 2;
+}
+
 .dashboard-filter-state {
   height: 22px;
   display: inline-flex;

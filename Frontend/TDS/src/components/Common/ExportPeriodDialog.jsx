@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { X, Download, FileSpreadsheet, FileText, CalendarDays } from 'lucide-react'
+import DateInput from '@/components/Common/DateInput'
 import {
   DATE_BASES, monthLabel, monthRange, monthsIn, rowsInPeriod,
 } from '@/utils/reportPeriod'
@@ -195,11 +196,11 @@ export default function ExportPeriodDialog({
             <div className="export-period-range">
               <label className="export-period-field">
                 <span>From</span>
-                <input className="filter-input" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+                <DateInput value={from} onChange={(value) => { setFrom(value); if (value && to && to < value) setTo('') }} aria-label="From date" />
               </label>
               <label className="export-period-field">
                 <span>To</span>
-                <input className="filter-input" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+                <DateInput value={to} min={from || undefined} onChange={setTo} aria-label="To date" />
               </label>
             </div>
           )}

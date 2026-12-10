@@ -1,3 +1,4 @@
+import { formatMonth } from '@/utils/utils'
 import { NO_SECTION, hasSection } from '@/utils/sectionAliases'
 /**
  * Derive page-level analytics from the active issue list (SAP upload).
@@ -83,8 +84,8 @@ export function deriveMonthlyTrend(issues) {
     if (!issue.date) continue
     const d = new Date(issue.date)
     if (Number.isNaN(d.getTime())) continue
-    const label = d.toLocaleString('en-IN', { month: 'short' })
     const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+    const label = formatMonth(monthKey)
     if (!byMonth.has(monthKey)) byMonth.set(monthKey, { month: label, monthKey, issues: 0, resolved: 0 })
     const row = byMonth.get(monthKey)
     row.issues += issueWeight(issue)
@@ -121,7 +122,7 @@ export function deriveSectionMonthlyTrend(issues, limit = 5) {
     if (Number.isNaN(d.getTime())) continue
     const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
     if (!byMonth.has(monthKey)) {
-      const row = { month: d.toLocaleString('en-IN', { month: 'short' }), monthKey, total: 0 }
+      const row = { month: formatMonth(monthKey), monthKey, total: 0 }
       sections.forEach((section) => { row[section] = 0 })
       byMonth.set(monthKey, row)
     }

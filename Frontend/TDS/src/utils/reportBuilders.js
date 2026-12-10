@@ -1,4 +1,4 @@
-import { formatCurrency, formatDate } from '@/utils/utils'
+import { formatCurrency, formatDate, formatMonth } from '@/utils/utils'
 
 function monthKey(dateStr) {
   const d = new Date(dateStr)
@@ -7,8 +7,7 @@ function monthKey(dateStr) {
 }
 
 function monthLabel(key) {
-  const [y, m] = key.split('-')
-  return new Date(Number(y), Number(m) - 1, 1).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+  return formatMonth(key)
 }
 
 // Excel cell for an amount: a real number (sums/filters work), blank when absent.

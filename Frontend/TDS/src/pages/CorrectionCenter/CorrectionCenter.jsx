@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Breadcrumb from '@/components/Common/Breadcrumb'
+import DateInput from '@/components/Common/DateInput'
 import { useDispatch, useSelector } from 'react-redux'
 import toast from 'react-hot-toast'
 import {
@@ -229,14 +230,14 @@ const EXPORT_COLUMNS = [
   { label: 'Row Role', value: (r) => CORRECTION_ROLE_LABELS[r.entry?.role] || r.entry?.role || '' },
   { label: 'SAP Doc', value: (r) => r.entry?.docNo || '' },
   { label: 'SAP Doc Type', value: (r) => r.entry?.docType || '' },
-  { label: 'SAP Posting Date', value: (r) => r.entry?.postingDate || '' },
+  { label: 'SAP Posting Date', value: (r) => (r.entry?.postingDate ? formatDate(r.entry.postingDate) : '') },
   { label: 'TDS on SAP Row', value: (r) => r.entry?.tdsAmount ?? '' },
   { label: 'Effect on TDS', value: (r) => r.entry?.amount ?? '' },
   { label: 'Matched By', value: (r) => r.group.createdBy?.name || '' },
-  { label: 'Matched On', value: (r) => String(r.group.createdAt || '').slice(0, 10) },
+  { label: 'Matched On', value: (r) => (r.group.createdAt ? formatDate(r.group.createdAt) : '') },
   { label: 'Remarks', value: (r) => r.group.remarks || '' },
   { label: 'Status Changed By', value: (r) => r.group.statusChangedBy?.name || '' },
-  { label: 'Status Changed On', value: (r) => String(r.group.statusChangedAt || '').slice(0, 10) },
+  { label: 'Status Changed On', value: (r) => (r.group.statusChangedAt ? formatDate(r.group.statusChangedAt) : '') },
   { label: 'Status Note', value: (r) => r.group.statusNote || '' },
 ]
 
@@ -393,11 +394,11 @@ export default function CorrectionCenter() {
           </select>
           <label className="correction-date-filter">
             <span>Matched from</span>
-            <input type="date" className="filter-input" value={filters.from} max={filters.to || undefined} onChange={(e) => setFilter('from')(e.target.value)} />
+            <DateInput value={filters.from} onChange={(value) => setFilters((prev) => ({ ...prev, from: value, to: value && prev.to && prev.to < value ? '' : prev.to }))} aria-label="Matched from" />
           </label>
           <label className="correction-date-filter">
             <span>to</span>
-            <input type="date" className="filter-input" value={filters.to} min={filters.from || undefined} onChange={(e) => setFilter('to')(e.target.value)} />
+            <DateInput value={filters.to} min={filters.from || undefined} onChange={setFilter('to')} aria-label="Matched to" />
           </label>
           {filtersChanged && (
             <button className="btn btn-outline btn-sm" type="button" onClick={() => setFilters(EMPTY_FILTERS)}>Reset filters</button>

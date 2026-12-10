@@ -1,3 +1,4 @@
+import { formatMonth } from '@/utils/utils'
 /**
  * Report export period: every export asks for a month, a date range or all
  * dates first (ExportPeriodDialog), then only rows in that period go out.
@@ -26,8 +27,7 @@ export function monthRange(month) {
 }
 
 export function monthLabel(month) {
-  const [y, m] = month.split('-').map(Number)
-  return new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+  return formatMonth(month)
 }
 
 /** 'YYYY-MM' months present in the rows for the date basis, newest first. */

@@ -70,6 +70,12 @@ export function formatDate(dateInput) {
   return `${day}-${month}-${date.getFullYear()}`
 }
 
+// The one month format used across the app: "2026-12" (or any date in it) -> "12-2026".
+export function formatMonth(value) {
+  const match = String(value || '').match(/^(\d{4})-(\d{2})/)
+  return match ? `${match[2]}-${match[1]}` : ''
+}
+
 export function formatDateTime(dateInput) {
   const date = parseDateInput(dateInput)
   if (!date) return '—'

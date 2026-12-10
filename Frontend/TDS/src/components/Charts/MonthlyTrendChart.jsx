@@ -6,6 +6,7 @@ import { useSelector } from 'react-redux'
 import { useNavigate } from 'react-router-dom'
 import { selectMonthlyTrend, selectSectionMonthlyTrend } from '@/redux/slices/issuesSlice'
 import { SECTION_TREND_OTHERS } from '@/utils/liveAnalytics'
+import { formatMonth } from '@/utils/utils'
 import './Charts.css'
 
 const VIEWS = [
@@ -16,7 +17,7 @@ const VIEWS = [
 const SECTION_COLORS = ['#2F6FDE', '#E0892B', '#12A190', '#8B5CD6', '#D9488F', '#A3AAB8']
 const COMPARE_COLORS = { a: '#9DB8EA', b: '#2F6FDE' }
 
-const monthLabel = (row) => (row?.monthKey ? `${row.month} ${String(row.monthKey).slice(0, 4)}` : row?.month || '')
+const monthLabel = (row) => (row?.monthKey ? formatMonth(row.monthKey) : row?.month || '')
 const sectionColor = (sections, section) => (section === SECTION_TREND_OTHERS
   ? SECTION_COLORS[SECTION_COLORS.length - 1]
   : SECTION_COLORS[sections.indexOf(section) % (SECTION_COLORS.length - 1)])

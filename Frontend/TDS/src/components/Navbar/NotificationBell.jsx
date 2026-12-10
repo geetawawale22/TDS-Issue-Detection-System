@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Bell, BadgePercent, CalendarClock, IdCard, FileSearch, CheckCheck } from 'lucide-react'
 import notificationsService from '@/services/notificationsService'
+import { formatDate } from '@/utils/utils'
 import './NotificationBell.css'
 
 // Unread count is checked this often while the tab is visible.
@@ -24,7 +25,7 @@ function timeAgo(iso) {
   if (hours < 24) return `${hours} h ago`
   const days = Math.round(hours / 24)
   if (days < 7) return `${days} d ago`
-  return then.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+  return formatDate(then)
 }
 
 export default function NotificationBell() {

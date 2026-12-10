@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import Breadcrumb from '@/components/Common/Breadcrumb'
+import DateInput from '@/components/Common/DateInput'
 import { useDispatch, useSelector } from 'react-redux'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -51,6 +52,18 @@ export default function Dashboard() {
     dashboardIssueTypeFilter,
     dashboardTdsDeductionFilter,
   } = useSelector((s) => s.issues)
+  // Date range and Month are one filter: only one of them applies at a time.
+  const [periodMode, setPeriodMode] = useState(dashboardMonthFilter ? 'month' : 'date')
+  const changePeriodMode = (mode) => {
+    setPeriodMode(mode)
+    // Drop the other mode's values so they don't keep filtering out of sight.
+    if (mode === 'month') {
+      dispatch(setDashboardDateFromFilter(''))
+      dispatch(setDashboardDateToFilter(''))
+    } else {
+      dispatch(setDashboardMonthFilter(''))
+    }
+  }
   // Every issue saved across runs: yesterday's and today's add up, each counted once.
   // Added up on the server under the Dashboard filters; reloaded after each analysed file (new run).
   useEffect(() => {
@@ -314,32 +327,51 @@ export default function Dashboard() {
         </div>
         <div className="filter-bar-controls dashboard-filter-controls">
           <label className="dashboard-filter-control">
-            <span>From Date</span>
-            <input
-              className="filter-input dashboard-date-filter"
-              type="date"
-              value={dashboardDateFromFilter}
-              onChange={(e) => dispatch(setDashboardDateFromFilter(e.target.value))}
-            />
+            <span>Filter By</span>
+            <select
+              className="filter-select"
+              value={periodMode}
+              onChange={(e) => changePeriodMode(e.target.value)}
+            >
+              <option value="date">Date Range</option>
+              <option value="month">Month</option>
+            </select>
           </label>
-          <label className="dashboard-filter-control">
-            <span>To Date</span>
-            <input
-              className="filter-input dashboard-date-filter"
-              type="date"
-              value={dashboardDateToFilter}
-              onChange={(e) => dispatch(setDashboardDateToFilter(e.target.value))}
-            />
-          </label>
-          <label className="dashboard-filter-control">
-            <span>Month</span>
-            <input
-              className="filter-input dashboard-date-filter"
-              type="month"
-              value={dashboardMonthFilter}
-              onChange={(e) => dispatch(setDashboardMonthFilter(e.target.value))}
-            />
-          </label>
+          {periodMode === 'date' ? (
+            <>
+              <label className="dashboard-filter-control">
+                <span>From Date</span>
+                <DateInput
+                  className="filter-input dashboard-date-filter"
+                  value={dashboardDateFromFilter}
+                  onChange={(value) => {
+                    dispatch(setDashboardDateFromFilter(value))
+                    // A To date before the new From date no longer makes a range.
+                    if (value && dashboardDateToFilter && dashboardDateToFilter < value) dispatch(setDashboardDateToFilter(''))
+                  }}
+                />
+              </label>
+              <label className="dashboard-filter-control">
+                <span>To Date</span>
+                <DateInput
+                  className="filter-input dashboard-date-filter"
+                  value={dashboardDateToFilter}
+                  min={dashboardDateFromFilter || undefined}
+                  onChange={(value) => dispatch(setDashboardDateToFilter(value))}
+                />
+              </label>
+            </>
+          ) : (
+            <label className="dashboard-filter-control dashboard-filter-control-wide">
+              <span>Month</span>
+              <DateInput
+                type="month"
+                className="filter-input dashboard-date-filter"
+                value={dashboardMonthFilter}
+                onChange={(value) => dispatch(setDashboardMonthFilter(value))}
+              />
+            </label>
+          )}
           <label className="dashboard-filter-control">
             <span>Vendor Code</span>
             <select

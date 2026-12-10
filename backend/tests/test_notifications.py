@@ -139,8 +139,8 @@ def test_ldc_expiry_lists_certificates_within_30_days(db):
 
     by_company = {row.company_code: row for row in db.query(Notification)}
     assert by_company["1079"].title == "2 LDC certificates expire within 30 days"
-    assert by_company["1079"].message.startswith("Company 1079: C1 (20 Dec 2026), C2 (05 Jan 2027).")
-    assert by_company[None].title == "LDC certificate C6 expires on 15 Dec 2026"
+    assert by_company["1079"].message.startswith("Company 1079: C1 (20-12-2026), C2 (05-01-2027).")
+    assert by_company[None].title == "LDC certificate C6 expires on 15-12-2026"
 
 
 # ---------------------------------------------------------------- run summary
