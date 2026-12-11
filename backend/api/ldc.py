@@ -529,6 +529,20 @@ def list_ldc_certificates(
     }
 
 
+@router.get("/utilization")
+def ldc_utilization(
+    company_code: str = "",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """LDC limit used per certificate over every saved ledger line (all runs),
+    for Threshold Monitoring when the analysed rows are not in the browser."""
+    from api.issues import ldc_utilization_from_ledger
+
+    companies = None if current_user.role == "admin" else list(get_user_company_codes(current_user, db))
+    return {"rows": ldc_utilization_from_ledger(db, companies, company_code)}
+
+
 def import_certificate_frame(frame: pd.DataFrame, db: Session) -> dict[str, Any]:
     """Validate and upsert LDC certificate rows (columns already normalised).
 

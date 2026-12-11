@@ -5,6 +5,14 @@ export async function fetchPanVerificationConfig() {
   return response.data
 }
 
+/** Vendor PANs from the saved ledger lines (every run), for when the analysed rows are not in the browser. */
+export async function fetchVendorPans({ companyCode = '', financialYear = '' } = {}) {
+  const response = await api.get('/pan/vendors', {
+    params: { company_code: companyCode, financial_year: financialYear },
+  })
+  return response.data
+}
+
 export async function fetchPanStatuses(pans) {
   const response = await api.post('/pan/statuses', { pans })
   return response.data

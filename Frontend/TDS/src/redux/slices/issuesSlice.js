@@ -701,32 +701,38 @@ export function selectLdcUtilization(state) {
         ? (scopeToCompanyAndFY([row], state)[0] || null)
         : row // Older saved uploads did not include monthly usage by year.
     }
-    const monthlyUsage = row.monthlyUsage.filter((month) =>
-      getFinancialYear(`${month.monthKey}-01`) === state.app.financialYear,
-    )
-    const used = monthlyUsage.reduce((sum, month) => sum + Number(month.used || 0), 0)
-    const limit = Number(row.limit)
-    const utilization = Number.isFinite(limit) && limit > 0 ? Math.round((used / limit) * 10000) / 100 : null
-    const status = utilization == null ? 'safe'
-      : utilization > 100 ? 'over_utilized'
-        : utilization >= 100 ? 'exhausted'
-          : utilization >= 90 ? 'high_warning'
-            : utilization >= 80 ? 'warning' : 'safe'
-    const statusLabel = status === 'over_utilized' ? 'LDC Over-utilized'
-      : status === 'exhausted' ? 'LDC Limit Exhausted'
-        : status === 'high_warning' ? 'LDC Limit 90% Utilized — High Warning'
-          : status === 'warning' ? 'LDC Limit 80% Utilized — Warning' : 'Within LDC Limit'
-    return {
-      ...row,
-      used,
-      transactions: monthlyUsage.reduce((sum, month) => sum + Number(month.transactions || 0), 0),
-      monthlyUsage,
-      available: Number.isFinite(limit) && limit > 0 ? limit - used : null,
-      utilization,
-      status,
-      statusLabel,
-    }
+    return ldcRowForFinancialYear(row, state.app.financialYear)
   }).filter(Boolean)
+}
+
+/** One LDC utilization row (with monthlyUsage) limited to the months of ``financialYear``. */
+export function ldcRowForFinancialYear(row, financialYear) {
+  if (!financialYear || !Array.isArray(row.monthlyUsage) || row.monthlyUsage.length === 0) return row
+  const monthlyUsage = row.monthlyUsage.filter((month) =>
+    getFinancialYear(`${month.monthKey}-01`) === financialYear,
+  )
+  const used = monthlyUsage.reduce((sum, month) => sum + Number(month.used || 0), 0)
+  const limit = Number(row.limit)
+  const utilization = Number.isFinite(limit) && limit > 0 ? Math.round((used / limit) * 10000) / 100 : null
+  const status = utilization == null ? 'safe'
+    : utilization > 100 ? 'over_utilized'
+      : utilization >= 100 ? 'exhausted'
+        : utilization >= 90 ? 'high_warning'
+          : utilization >= 80 ? 'warning' : 'safe'
+  const statusLabel = status === 'over_utilized' ? 'LDC Over-utilized'
+    : status === 'exhausted' ? 'LDC Limit Exhausted'
+      : status === 'high_warning' ? 'LDC Limit 90% Utilized — High Warning'
+        : status === 'warning' ? 'LDC Limit 80% Utilized — Warning' : 'Within LDC Limit'
+  return {
+    ...row,
+    used,
+    transactions: monthlyUsage.reduce((sum, month) => sum + Number(month.transactions || 0), 0),
+    monthlyUsage,
+    available: Number.isFinite(limit) && limit > 0 ? limit - used : null,
+    utilization,
+    status,
+    statusLabel,
+  }
 }
 
 export function selectCorrectionGroups(state) {

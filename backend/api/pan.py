@@ -7,11 +7,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from sqlalchemy.sql import func
+from sqlalchemy.sql import case, func
 
-from core.dependencies import get_current_user, require_admin
+from core.dependencies import get_current_user, get_user_company_codes, require_admin
 from db.database import get_db
-from db.models import PanVerification, User
+from db.models import LedgerLine, PanVerification, User
+from services.ledger_store import financial_year_range
 from services.pan_verification_service import (
     ERROR,
     INVALID,
@@ -83,6 +84,73 @@ def _upsert(db: Session, existing: dict[str, PanVerification], pan: str, **value
 def pan_verification_config(current_user: User = Depends(get_current_user)):
     """Tells the UI whether the Government PAN API is connected yet."""
     return {"apiConfigured": pan_verification_service.is_configured}
+
+
+@router.get("/vendors")
+def list_vendor_pans(
+    company_code: str = "",
+    financial_year: str = "",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """One row per vendor PAN in the saved ledger lines (every run), for the
+    PAN Verification page when the analysed rows are not in the browser (a
+    large SAP pull, or data analysed by the nightly sync). Lines without a PAN
+    are kept per vendor code, since 206AA applies to them as well.
+    """
+    query = db.query(
+        LedgerLine.vendor_pan,
+        LedgerLine.vendor_code,
+        LedgerLine.vendor_name,
+        LedgerLine.section,
+        func.coalesce(func.sum(case((LedgerLine.is_primary_entry.is_(True), 1), else_=0)), 0),
+        func.coalesce(func.sum(LedgerLine.base_amount), 0),
+        func.coalesce(func.sum(LedgerLine.tds_amount), 0),
+    )
+    if current_user.role != "admin":
+        query = query.filter(LedgerLine.company_code.in_(list(get_user_company_codes(current_user, db))))
+    if company_code.strip():
+        query = query.filter(LedgerLine.company_code == company_code.strip())
+    period = financial_year_range(financial_year)
+    if period:
+        query = query.filter(LedgerLine.posting_date.between(*period))
+    grouped = query.group_by(
+        LedgerLine.vendor_pan, LedgerLine.vendor_code, LedgerLine.vendor_name, LedgerLine.section,
+    ).all()
+
+    by_key: dict[str, dict[str, Any]] = {}
+    for pan, vendor_code, vendor_name, section, transactions, base, tds in grouped:
+        pan = normalise_pan(pan or "")
+        pan = "" if pan in ("", "—") else pan
+        code = (vendor_code or "").strip()
+        key = pan or f"missing:{code or vendor_name or ''}"
+        entry = by_key.setdefault(key, {
+            "id": key, "pan": pan, "vendors": set(), "vendorCodes": set(), "sections": set(),
+            "transactions": 0, "baseAmount": 0.0, "tdsAmount": 0.0,
+        })
+        if vendor_name:
+            entry["vendors"].add(vendor_name)
+        if code and code != "—":
+            entry["vendorCodes"].add(code)
+        if section and section != "—":
+            entry["sections"].add(str(section).upper())
+        entry["transactions"] += int(transactions or 0)
+        entry["baseAmount"] += float(base or 0)
+        entry["tdsAmount"] += float(tds or 0)
+
+    rows = []
+    for entry in by_key.values():
+        vendors = sorted(entry["vendors"])
+        rows.append({
+            **entry,
+            "vendor": vendors[0] if vendors else "Unknown vendor",
+            "vendors": vendors,
+            "vendorCodes": sorted(entry["vendorCodes"]),
+            "sections": sorted(entry["sections"]),
+            "baseAmount": round(entry["baseAmount"], 2),
+            "tdsAmount": round(entry["tdsAmount"], 2),
+        })
+    return {"rows": rows}
 
 
 @router.post("/statuses")

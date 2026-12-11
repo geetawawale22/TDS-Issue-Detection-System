@@ -10,7 +10,7 @@ import StatusBadge from '@/components/Common/StatusBadge'
 import { useAuth } from '@/context/AuthContext'
 import { selectActiveValidationRows } from '@/redux/slices/issuesSlice'
 import {
-  fetchPanStatuses, fetchPanVerificationConfig, overridePanStatus, verifyPans,
+  fetchPanStatuses, fetchPanVerificationConfig, fetchVendorPans, overridePanStatus, verifyPans,
 } from '@/services/panService'
 import { formatCurrency, formatDate } from '@/utils/utils'
 import SearchInput from '@/components/Common/SearchInput'
@@ -97,6 +97,13 @@ export default function PanVerification() {
   // reference while the rows are unchanged, so the memos below stay stable.
   const validationRows = useSelector(selectActiveValidationRows, shallowEqual)
   const hasUpload = useSelector((state) => Boolean(state.issues.uploadMeta))
+  // A large SAP pull (or the nightly sync) leaves no rows in the browser:
+  // the PANs then come from the lines saved on the server (every run).
+  const hasBrowserRows = useSelector((state) => Boolean(state.issues.uploadMeta?.validationRows?.length))
+  const selectedCompanyCode = useSelector((state) => state.app.selectedCompanyCode)
+  const financialYear = useSelector((state) => state.app.financialYear)
+  const [serverRows, setServerRows] = useState([])
+  const [serverLoading, setServerLoading] = useState(false)
   const { user } = useAuth()
   const isAdmin = user?.role === 'admin'
 
@@ -107,7 +114,24 @@ export default function PanVerification() {
   const [isVerifyingAll, setIsVerifyingAll] = useState(false)
   const [busyPan, setBusyPan] = useState(null)
 
-  const panRows = useMemo(() => buildPanRows(validationRows), [validationRows])
+  useEffect(() => {
+    if (hasBrowserRows) return undefined
+    let isMounted = true
+    setServerLoading(true)
+    fetchVendorPans({ companyCode: selectedCompanyCode || '', financialYear: financialYear || '' })
+      .then((data) => { if (isMounted) setServerRows(data.rows || []) })
+      .catch((error) => {
+        if (isMounted) setServerRows([])
+        toast.error(error.message || 'Could not load vendor PANs.')
+      })
+      .finally(() => { if (isMounted) setServerLoading(false) })
+    return () => { isMounted = false }
+  }, [hasBrowserRows, selectedCompanyCode, financialYear])
+
+  const panRows = useMemo(
+    () => (hasBrowserRows ? buildPanRows(validationRows) : serverRows),
+    [hasBrowserRows, validationRows, serverRows],
+  )
   const checkablePans = useMemo(
     () => panRows.map((row) => row.pan).filter((pan) => PAN_RE.test(pan)),
     [panRows],
@@ -359,9 +383,11 @@ export default function PanVerification() {
           rowClassName={(row) => (FAILING_STATUSES.has(row.status) ? 'pan-row--failing' : undefined)}
           emptyState={
             <div className="data-table-empty">
-              {hasUpload
-                ? 'No PANs match this view for the selected Company/FY'
-                : 'Run a TDS analysis (Settings → SAP Data API) to list vendor PANs'}
+              {serverLoading
+                ? 'Loading vendor PANs…'
+                : hasUpload || serverRows.length
+                  ? 'No PANs match this view for the selected Company/FY'
+                  : 'No vendor PANs saved for the selected Company/FY. Run a TDS analysis (Settings → SAP Data API) to list them'}
             </div>
           }
         />

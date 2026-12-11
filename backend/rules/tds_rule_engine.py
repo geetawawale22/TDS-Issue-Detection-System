@@ -1589,6 +1589,7 @@ def check_advance_payment_lifecycle(transactions: list[Transaction]) -> list[tup
     For partial advances, required TDS is checked in two pieces:
       1. advance amount at payment time
       2. remaining invoice base at invoice time
+    SAP rounds each row up to the rupee, so the tolerance is ₹1 per row in the chain.
     """
     issues: list[tuple[Transaction, TDSIssue]] = []
     for invoice, linked_advances in link_advances_to_invoices(transactions):
@@ -1615,6 +1616,9 @@ def check_advance_payment_lifecycle(transactions: list[Transaction]) -> list[tup
         actual_invoice_tds = _money(abs(invoice.tds_deducted_amount or 0.0))
         actual_total_tds = _money(actual_advance_tds + actual_invoice_tds)
         expected_total_tds = _money(total_chain_base * section_rate / 100)
+        advance_docs = ", ".join(sorted({str(advance.doc_number) for advance in linked_advances if advance.doc_number}))
+        # SAP rounds each row's TDS up to the rupee: ₹1 per row in the chain.
+        chain_tolerance = TDS_AMOUNT_ROUNDING_TOLERANCE * (len(linked_advances) + 1)
 
         if expected_advance_tds > 0 and actual_advance_tds == 0:
             issues.append((
@@ -1631,12 +1635,13 @@ def check_advance_payment_lifecycle(transactions: list[Transaction]) -> list[tup
                 ),
             ))
 
-        if actual_total_tds > expected_total_tds + TDS_AMOUNT_ROUNDING_TOLERANCE:
+        if actual_total_tds > expected_total_tds + chain_tolerance:
             issues.append((
                 invoice,
                 TDSIssue(
                     category="Excess TDS Deducted — Advance Adjusted Invoice",
                     message=(
+                        f"Advance payment(s) {advance_docs or '—'} are adjusted against this invoice. "
                         f"Linked advance/invoice chain expected total TDS ₹{expected_total_tds:,.2f} "
                         f"on total base ₹{total_chain_base:,.2f} "
                         f"(advance base ₹{advance_base:,.2f} + invoice base ₹{invoice_base:,.2f}), "
@@ -1647,12 +1652,13 @@ def check_advance_payment_lifecycle(transactions: list[Transaction]) -> list[tup
                     expected_rate=section_rate,
                 ),
             ))
-        elif actual_total_tds + TDS_AMOUNT_ROUNDING_TOLERANCE < expected_total_tds:
+        elif actual_total_tds + chain_tolerance < expected_total_tds:
             issues.append((
                 invoice,
                 TDSIssue(
                     category="Short TDS Deducted — Advance Adjusted Invoice",
                     message=(
+                        f"Advance payment(s) {advance_docs or '—'} are adjusted against this invoice. "
                         f"Linked advance/invoice chain expected total TDS ₹{expected_total_tds:,.2f} "
                         f"on total base ₹{total_chain_base:,.2f} "
                         f"(advance base ₹{advance_base:,.2f} + invoice base ₹{invoice_base:,.2f}), "

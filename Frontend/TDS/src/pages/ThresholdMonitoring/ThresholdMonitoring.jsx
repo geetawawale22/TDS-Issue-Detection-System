@@ -7,11 +7,13 @@ import StatusBadge from '@/components/Common/StatusBadge'
 import ProgressBar from '@/components/Common/ProgressBar'
 import LiveDataBadge from '@/components/Common/LiveDataBadge'
 import {
+  ldcRowForFinancialYear,
   selectActiveValidationRows,
   selectIsLive,
   selectLdcUtilization,
 } from '@/redux/slices/issuesSlice'
-import { fetchLdcCertificates } from '@/services/ldcService'
+import { fetchLdcCertificates, fetchLdcUtilization } from '@/services/ldcService'
+import { fetchVendorPans } from '@/services/panService'
 import { formatCurrency, formatDate } from '@/utils/utils'
 import { MonthTick, chartMonthLabel } from '@/components/Charts/monthAxis'
 import { WrappedXTick } from '@/components/Charts/wrappedTick'
@@ -86,10 +88,51 @@ export default function ThresholdMonitoring() {
   const [ldcCertificates, setLdcCertificates] = useState([])
   const [expandedLdcKey, setExpandedLdcKey] = useState(null)
   const [expandedChart, setExpandedChart] = useState(null) // 'limitVsUsed' | 'trend' | null
-  const ldcUtilization = useSelector(selectLdcUtilization)
-  const validationRows = useSelector(selectActiveValidationRows)
+  const browserLdcUtilization = useSelector(selectLdcUtilization)
+  const browserValidationRows = useSelector(selectActiveValidationRows)
   const selectedCompanyCode = useSelector((state) => state.app.selectedCompanyCode)
+  const financialYear = useSelector((state) => state.app.financialYear)
   const isLive = useSelector(selectIsLive)
+  // A large SAP pull (or the nightly sync) leaves no rows in the browser: LDC
+  // usage and the vendors' PANs then come from the lines saved on the server.
+  const usesServer = !useSelector((state) => Boolean(state.issues.uploadMeta?.validationRows?.length))
+  const [serverLdcUtilization, setServerLdcUtilization] = useState([])
+  const [serverVendors, setServerVendors] = useState([])
+
+  useEffect(() => {
+    if (!usesServer) return undefined
+    let isMounted = true
+    const companyCode = selectedCompanyCode || ''
+    fetchLdcUtilization({ companyCode })
+      .then((data) => { if (isMounted) setServerLdcUtilization(data.rows || []) })
+      .catch(() => { if (isMounted) setServerLdcUtilization([]) })
+    fetchVendorPans({ companyCode, financialYear: financialYear || '' })
+      .then((data) => { if (isMounted) setServerVendors(data.rows || []) })
+      .catch(() => { if (isMounted) setServerVendors([]) })
+    return () => { isMounted = false }
+  }, [usesServer, selectedCompanyCode, financialYear])
+
+  const ldcUtilization = useMemo(
+    () => (usesServer
+      ? serverLdcUtilization.map((row) => ldcRowForFinancialYear(row, financialYear))
+      : browserLdcUtilization),
+    [usesServer, serverLdcUtilization, financialYear, browserLdcUtilization],
+  )
+  // PANs and vendor codes in scope, for active certificates not used yet.
+  const vendorKeys = useMemo(() => {
+    const clean = (value) => String(value || '').trim()
+    const valid = (value) => value && value !== '—'
+    if (usesServer) {
+      return {
+        pans: new Set(serverVendors.map((row) => clean(row.pan).toUpperCase()).filter(valid)),
+        vendorCodes: new Set(serverVendors.flatMap((row) => row.vendorCodes || []).map(clean).filter(valid)),
+      }
+    }
+    return {
+      pans: new Set(browserValidationRows.map((row) => clean(row.vendorPan).toUpperCase()).filter(valid)),
+      vendorCodes: new Set(browserValidationRows.map((row) => clean(row.vendorId)).filter(valid)),
+    }
+  }, [usesServer, serverVendors, browserValidationRows])
 
   useEffect(() => {
     let isMounted = true
@@ -166,8 +209,7 @@ export default function ThresholdMonitoring() {
   // code) in the upload but have no usage in it yet. They are listed with
   // ₹0 used so the tracker always shows the certificates that matter now.
   const unusedActiveCertificates = useMemo(() => {
-    const pans = new Set(validationRows.map((row) => String(row.vendorPan || '').trim().toUpperCase()).filter((pan) => pan && pan !== '—'))
-    const vendorCodes = new Set(validationRows.map((row) => String(row.vendorId || '').trim()).filter((code) => code && code !== '—'))
+    const { pans, vendorCodes } = vendorKeys
     const listed = new Set(currentLdcUtilization.map((row) => String(row.certificateNumber || '').trim()))
     return [...ldcCertificateByKey.byCertificate.values()]
       .filter((cert) => {
@@ -207,7 +249,7 @@ export default function ThresholdMonitoring() {
           validityLabel,
         }
       })
-  }, [ldcCertificateByKey, currentLdcUtilization, validationRows, selectedCompanyCode])
+  }, [ldcCertificateByKey, currentLdcUtilization, vendorKeys, selectedCompanyCode])
 
   // One row per PAN + certificate; the vendors billed under it are listed
   // when the row is expanded, and are searchable too.
@@ -663,12 +705,12 @@ export default function ThresholdMonitoring() {
         </div>
       </div>
 
-      {isLive && (
+      {(isLive || usesServer) && (
         <div className="summary-grid-4" style={{ marginTop: 12 }}>
           <div className="kpi-card">
             <div className="kpi-icon-row"><span className="kpi-label">LDC Certificates Used</span><div className="kpi-icon-box info"><BadgePercent size={14} /></div></div>
             <span className="kpi-value">{currentLdcUtilization.length}</span>
-            <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>From latest SAP analysis</span>
+            <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{usesServer ? 'From every saved SAP run' : 'From latest SAP analysis'}</span>
           </div>
           <div className="kpi-card">
             <div className="kpi-icon-row"><span className="kpi-label">LDC Warnings</span><div className="kpi-icon-box warning"><Gauge size={14} /></div></div>

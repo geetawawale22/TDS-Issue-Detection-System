@@ -682,8 +682,6 @@ def _saved_ldc_lines(transactions, db: Session) -> list[Any]:
     counts, as it replaces the saved one). A large pull's batches share no PAN
     or vendor, so each certificate's saved lines are added in one batch only.
     """
-    from types import SimpleNamespace
-
     from db.models import LedgerLine
 
     pans = sorted({(txn.vendor_pan or "").strip().upper() for txn in transactions} - {"", "—"})
@@ -695,13 +693,7 @@ def _saved_ldc_lines(transactions, db: Session) -> list[Any]:
         for txn in transactions
     }
 
-    columns = (
-        LedgerLine.company_code, LedgerLine.fiscal_year, LedgerLine.doc_no, LedgerLine.line_item,
-        LedgerLine.withholding_tax_type, LedgerLine.withholding_tax_code, LedgerLine.doc_type, LedgerLine.event_type,
-        LedgerLine.posting_date, LedgerLine.amount, LedgerLine.base_amount, LedgerLine.tds_amount,
-        LedgerLine.ldc_certificate, LedgerLine.vendor_code, LedgerLine.vendor_name, LedgerLine.vendor_pan,
-        LedgerLine.section, LedgerLine.reference_document, LedgerLine.event,
-    )
+    columns = _ldc_ledger_columns()
     saved: dict[int, Any] = {}
     for values, column in ((pans, LedgerLine.vendor_pan), (vendor_codes, LedgerLine.vendor_code)):
         for start in range(0, len(values), 500):
@@ -714,16 +706,41 @@ def _saved_ldc_lines(transactions, db: Session) -> list[Any]:
     if not saved:
         return []
 
+    kept = [
+        row for row in saved.values()
+        if row.posting_date is not None
+        and (row.company_code, row.fiscal_year, row.doc_no, row.line_item) not in in_this_run
+    ]
+    return _ledger_rows_as_ldc_lines(kept, db)
+
+
+# LedgerLine columns _ledger_rows_as_ldc_lines reads.
+def _ldc_ledger_columns():
+    from db.models import LedgerLine
+
+    return (
+        LedgerLine.company_code, LedgerLine.fiscal_year, LedgerLine.doc_no, LedgerLine.line_item,
+        LedgerLine.withholding_tax_type, LedgerLine.withholding_tax_code, LedgerLine.doc_type, LedgerLine.event_type,
+        LedgerLine.posting_date, LedgerLine.amount, LedgerLine.base_amount, LedgerLine.tds_amount,
+        LedgerLine.ldc_certificate, LedgerLine.vendor_code, LedgerLine.vendor_name, LedgerLine.vendor_pan,
+        LedgerLine.section, LedgerLine.reference_document, LedgerLine.event,
+    )
+
+
+def _ledger_rows_as_ldc_lines(rows, db: Session) -> list[Any]:
+    """Saved ledger lines (with _ldc_ledger_columns) shaped like transactions for _build_ldc_utilization."""
+    from types import SimpleNamespace
+
+    if not rows:
+        return []
     validity = {
         cert.certificate_number: (cert.valid_from, cert.valid_to)
         for cert in db.query(
             LDCCertificateMaster.certificate_number, LDCCertificateMaster.valid_from, LDCCertificateMaster.valid_to,
-        ).filter(LDCCertificateMaster.certificate_number.in_({row.ldc_certificate for row in saved.values()}))
+        ).filter(LDCCertificateMaster.certificate_number.in_({row.ldc_certificate for row in rows}))
     }
     lines = []
-    for row in saved.values():
-        if row.posting_date is None or (row.company_code, row.fiscal_year, row.doc_no, row.line_item) in in_this_run:
-            continue
+    for row in rows:
         try:
             event = json.loads(row.event or "{}")
         except ValueError:
@@ -746,6 +763,25 @@ def _saved_ldc_lines(transactions, db: Session) -> list[Any]:
             reversal_document=event.get("reversalDocument"),
         ))
     return lines
+
+
+def ldc_utilization_from_ledger(db: Session, companies: list[str] | None, company_code: str = "") -> list[dict[str, Any]]:
+    """LDC utilization over every saved ledger line (all runs), for Threshold
+    Monitoring when the analysed rows are not in the browser (a large SAP pull
+    or the nightly sync). ``companies`` None means every company (admin).
+    """
+    from db.models import LedgerLine
+
+    query = db.query(*_ldc_ledger_columns()).filter(
+        LedgerLine.ldc_certificate.isnot(None), LedgerLine.posting_date.isnot(None),
+    )
+    if companies is not None:
+        query = query.filter(LedgerLine.company_code.in_(companies))
+    if company_code.strip():
+        query = query.filter(LedgerLine.company_code == company_code.strip())
+    utilization = _build_ldc_utilization(_ledger_rows_as_ldc_lines(query.all(), db))
+    _attach_ldc_limits(utilization, db)
+    return utilization
 
 
 def _attach_ldc_limits(ldc_utilization: list[dict[str, Any]], db: Session) -> None:
