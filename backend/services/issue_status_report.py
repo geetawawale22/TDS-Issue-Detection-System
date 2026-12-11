@@ -77,13 +77,15 @@ def _conditions(db: Session, filters: ReportFilters, tab: str = "all", age: str 
         conditions.append(_status_group() == tab)
     if age:
         conditions.append(_age_bucket(db) == age)
-    term = search.strip().lower()
-    if term:
-        like = f"%{_like(term)}%"
-        conditions.append(or_(*(func.lower(column).like(like, escape="!") for column in (
-            TrackedIssue.doc_no, TrackedIssue.vendor_name, TrackedIssue.vendor_code, TrackedIssue.vendor_pan,
-            TrackedIssue.category, TrackedIssue.section, TrackedIssue.resolution_note, TrackedIssue.correction_docs,
-        ))))
+    # The page's search box and the viewer's own search both apply.
+    for text in (filters.search, search):
+        term = text.strip().lower()
+        if term:
+            like = f"%{_like(term)}%"
+            conditions.append(or_(*(func.lower(column).like(like, escape="!") for column in (
+                TrackedIssue.doc_no, TrackedIssue.vendor_name, TrackedIssue.vendor_code, TrackedIssue.vendor_pan,
+                TrackedIssue.category, TrackedIssue.section, TrackedIssue.resolution_note, TrackedIssue.correction_docs,
+            ))))
     return conditions
 
 

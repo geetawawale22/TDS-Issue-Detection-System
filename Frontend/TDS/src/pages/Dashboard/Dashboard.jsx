@@ -53,8 +53,8 @@ export default function Dashboard() {
 
   const tdsDeductionCounts = useSelector(selectDashboardTdsDeductionCounts)
   const {
-    dashboardDateFromFilter,
-    dashboardDateToFilter,
+    dashboardDateFromFilter: dateFromInput,
+    dashboardDateToFilter: dateToInput,
     dashboardMonthFilter,
     dashboardVendorCodeFilter,
     dashboardVendorNameFilter,
@@ -63,6 +63,11 @@ export default function Dashboard() {
     dashboardTdsDeductionFilter,
     dashboardSearchFilter = '',
   } = useSelector((s) => s.issues)
+  // A date range applies only once both dates are picked; one date alone filters nothing yet.
+  const dateRangeReady = Boolean(dateFromInput && dateToInput)
+  const dateRangePending = Boolean(dateFromInput || dateToInput) && !dateRangeReady
+  const dashboardDateFromFilter = dateRangeReady ? dateFromInput : ''
+  const dashboardDateToFilter = dateRangeReady ? dateToInput : ''
   const searchText = dashboardSearchFilter.trim()
   // What is typed shows at once; the Dashboard reloads once typing pauses.
   const [searchDraft, setSearchDraft] = useState(dashboardSearchFilter)
@@ -348,6 +353,11 @@ export default function Dashboard() {
             <SlidersHorizontal size={14} />Dashboard Filters
           </div>
           {hasDashboardFilters && <span className="dashboard-filter-state">Filtered view</span>}
+          {dateRangePending && (
+            <span className="dashboard-filter-state dashboard-filter-state--pending">
+              Pick both From and To dates to apply the date range
+            </span>
+          )}
           <SearchInput
             wrapperClassName="dashboard-search"
             value={searchDraft}
@@ -375,11 +385,11 @@ export default function Dashboard() {
                 <span>From Date</span>
                 <DateInput
                   className="filter-input dashboard-date-filter"
-                  value={dashboardDateFromFilter}
+                  value={dateFromInput}
                   onChange={(value) => {
                     dispatch(setDashboardDateFromFilter(value))
                     // A To date before the new From date no longer makes a range.
-                    if (value && dashboardDateToFilter && dashboardDateToFilter < value) dispatch(setDashboardDateToFilter(''))
+                    if (value && dateToInput && dateToInput < value) dispatch(setDashboardDateToFilter(''))
                   }}
                 />
               </label>
@@ -387,8 +397,8 @@ export default function Dashboard() {
                 <span>To Date</span>
                 <DateInput
                   className="filter-input dashboard-date-filter"
-                  value={dashboardDateToFilter}
-                  min={dashboardDateFromFilter || undefined}
+                  value={dateToInput}
+                  min={dateFromInput || undefined}
                   onChange={(value) => dispatch(setDashboardDateToFilter(value))}
                 />
               </label>
@@ -442,7 +452,7 @@ export default function Dashboard() {
           <button
             className="filter-reset-btn dashboard-filter-reset"
             type="button"
-            disabled={!hasDashboardFilters}
+            disabled={!hasDashboardFilters && !dateRangePending}
             onClick={() => dispatch(resetDashboardFilters())}
           >
             <RotateCcw size={12} />Reset

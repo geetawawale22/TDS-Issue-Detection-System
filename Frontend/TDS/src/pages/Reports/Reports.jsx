@@ -43,7 +43,7 @@ const ISSUE_REPORT_BUILDERS = {
 // Reports with their own viewer and a multi-sheet Excel (no PDF).
 const SAVED_REPORT_KINDS = new Set(['category', 'issue-status'])
 
-const EMPTY_FILTERS = { dateFrom: '', dateTo: '', month: '', companyCodes: 'all', vendorCode: 'all', section: 'all' }
+const EMPTY_FILTERS = { dateFrom: '', dateTo: '', month: '', companyCodes: 'all', vendorCode: 'all', section: 'all', search: '' }
 
 function rowDateKey(row) {
   return String(row.postingDate || row.date || '').slice(0, 10)
@@ -57,6 +57,13 @@ function matchesFilters(row, filters) {
   if (!filterIncludes(filters.companyCodes, String(row.companyCode || ''))) return false
   if (filters.vendorCode !== 'all' && row.vendorId !== filters.vendorCode) return false
   if (filters.section !== 'all' && row.section !== filters.section) return false
+  // Search box: the same fields the saved reports search.
+  const q = String(filters.search || '').trim().toLowerCase()
+  if (q) {
+    const text = [row.docNo, row.vendor, row.vendorId, row.vendorPan, row.section, row.category, row.issueTypeLabel]
+      .filter(Boolean).join(' ').toLowerCase()
+    if (!text.includes(q)) return false
+  }
   return true
 }
 
@@ -100,9 +107,24 @@ export default function Reports() {
     setFilters((prev) => ({ ...prev, companyCodes: selectedCompanyCode ? [selectedCompanyCode] : 'all' }))
   }, [selectedCompanyCode])
 
+  // Search box: what is typed shows at once; the reports reload once typing pauses.
+  const [searchDraft, setSearchDraft] = useState('')
+  useEffect(() => { setSearchDraft(filters.search) }, [filters.search])
+  useEffect(() => {
+    if (searchDraft === filters.search) return undefined
+    const timer = setTimeout(() => setFilters((prev) => ({ ...prev, search: searchDraft })), 400)
+    return () => clearTimeout(timer)
+  }, [searchDraft, filters.search])
+
   // Saved data (every run): counts and totals from the server under the page's
   // filters; the viewers and exports load rows a page at a time.
-  const scope = useMemo(() => ({ financialYear, filters }), [financialYear, filters])
+  // A date range applies only once both From and To are picked; one date alone filters nothing yet.
+  const dateRangeReady = Boolean(filters.dateFrom && filters.dateTo)
+  const dateRangePending = Boolean(filters.dateFrom || filters.dateTo) && !dateRangeReady
+  const appliedFilters = useMemo(
+    () => (dateRangeReady ? filters : { ...filters, dateFrom: '', dateTo: '' }), [filters, dateRangeReady],
+  )
+  const scope = useMemo(() => ({ financialYear, filters: appliedFilters }), [financialYear, appliedFilters])
   const scopeParams = useMemo(() => reportParams(scope), [scope])
   const savedCategory = useServerData((p) => reportsService.getSummary('category', p), scopeParams, trackingRunId)
   const savedIssues = useServerData((p) => reportsService.getSummary('issue-status', p), scopeParams, trackingRunId)
@@ -137,7 +159,7 @@ export default function Reports() {
     () => ({ ...EMPTY_FILTERS, companyCodes: selectedCompanyCode ? [selectedCompanyCode] : 'all' }),
     [selectedCompanyCode],
   )
-  const hasFilters = Object.keys(EMPTY_FILTERS).some((key) => String(filters[key]) !== String(defaultFilters[key]))
+  const hasFilters = Object.keys(EMPTY_FILTERS).some((key) => String(appliedFilters[key]) !== String(defaultFilters[key]))
   const vendorSelectOptions = useMemo(() => vendorOptions.map(([code, name]) => (
     [code, name && name !== code ? `${code} (${name})` : code]
   )), [vendorOptions])
@@ -150,7 +172,7 @@ export default function Reports() {
     setFilters((prev) => (mode === 'month' ? { ...prev, dateFrom: '', dateTo: '' } : { ...prev, month: '' }))
   }
 
-  const issues = useMemo(() => allIssues.filter((r) => matchesFilters(r, filters)), [allIssues, filters])
+  const issues = useMemo(() => allIssues.filter((r) => matchesFilters(r, appliedFilters)), [allIssues, appliedFilters])
   const categoryTabList = useMemo(() => categoryTabs(savedCategory.data), [savedCategory.data])
   const statusTabList = useMemo(() => issueStatusTabs(savedIssues.data), [savedIssues.data])
 
@@ -272,6 +294,19 @@ export default function Reports() {
             <SlidersHorizontal size={14} />Report Filters
           </div>
           {hasFilters && <span className="reports-filter-state">Applied to every report</span>}
+          {dateRangePending && (
+            <span className="reports-filter-state reports-filter-state--pending">
+              Pick both From and To dates to apply the date range
+            </span>
+          )}
+          <SearchInput
+            wrapperClassName="reports-data-search"
+            value={searchDraft}
+            onChange={setSearchDraft}
+            onKeyDown={(event) => { if (event.key === 'Enter') setFilters((prev) => ({ ...prev, search: searchDraft })) }}
+            placeholder="Search doc no, vendor code / name, PAN, section…"
+            aria-label="Search the data in every report"
+          />
         </div>
         <div className="filter-bar-controls reports-filter-controls">
           <div className="reports-filter-control">
@@ -333,7 +368,7 @@ export default function Reports() {
           <button
             className="filter-reset-btn reports-filter-reset"
             type="button"
-            disabled={!hasFilters}
+            disabled={!hasFilters && !dateRangePending}
             onClick={() => setFilters(defaultFilters)}
           >
             <RotateCcw size={12} />Reset

@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react'
 import { useSelector } from 'react-redux'
-import { AlertOctagon, AlertTriangle, BadgeCheck, BadgeX, ChevronLeft, ChevronRight, History, IndianRupee, ShieldAlert, Sparkles, Wrench } from 'lucide-react'
+import toast from 'react-hot-toast'
+import { AlertOctagon, AlertTriangle, BadgeCheck, BadgeX, ChevronLeft, ChevronRight, Download, History, IndianRupee, ShieldAlert, Sparkles, Wrench } from 'lucide-react'
 import IssueDrawer from '@/components/Common/IssueDrawer'
 import LinkedCorrectionDocs from '@/components/Common/LinkedCorrectionDocs'
 import SearchInput from '@/components/Common/SearchInput'
 import issuesService from '@/services/issuesService'
+import { createCsv } from '@/utils/csvExport'
 import { formatCurrency, formatDate } from '@/utils/utils'
 import './IssueHistory.css'
 
 const PAGE_SIZE = 1000
+// Card downloads read every page of the card's issues, this many at a time.
+const EXPORT_PAGE_SIZE = 5000
 
 const RESOLUTION_LABELS = {
   REVERSED: 'Reversed / cancelled',
@@ -131,6 +135,47 @@ const CARD_FILTER_LABELS = {
   new_latest: 'New in latest run',
 }
 
+// File name part per card download ("Open Tax Impact" downloads every open issue, like "Open Issues").
+const CARD_FILE_NAMES = {
+  all: 'open-issues',
+  tds_deducted: 'open-issues-tds-deducted',
+  tds_not_deducted: 'open-issues-tds-not-deducted',
+  high: 'open-issues-high-severity',
+  medium: 'open-issues-medium-severity',
+  partial: 'open-issues-partly-corrected',
+  new_latest: 'open-issues-new-in-latest-run',
+}
+
+const amount = (value) => (value == null || value === '' ? '' : Number(value))
+
+// Columns of the card downloads: the table's columns plus the tracking details.
+const OPEN_ISSUE_CSV_COLUMNS = [
+  { label: 'Vendor Name', value: (r) => r.vendor || '' },
+  { label: 'Vendor No.', value: (r) => r.vendorId || '' },
+  { label: 'PAN', value: (r) => r.vendorPan || '' },
+  { label: 'Company Code', value: (r) => r.companyCode || '' },
+  { label: 'Fiscal Year', value: (r) => r.fiscalYear || '' },
+  { label: 'Doc No.', value: (r) => r.docNo || '' },
+  { label: 'Line Item', value: (r) => r.lineItem || '' },
+  { label: 'Doc Type', value: (r) => r.docType || '' },
+  { label: 'Posting Date', value: (r) => (r.postingDate ? formatDate(r.postingDate) : '') },
+  { label: 'Section', value: (r) => r.section || '' },
+  { label: 'Profit Center', value: (r) => r.profitCenter || '' },
+  { label: 'Base Amount', value: (r) => amount(r.baseAmount) },
+  { label: 'TDS Amount', value: (r) => amount(r.tdsAmount == null ? null : Math.abs(Number(r.tdsAmount) || 0)) },
+  { label: 'Applied Rate (%)', value: (r) => amount(r.appliedRate) },
+  { label: 'Expected Rate (%)', value: (r) => amount(r.expectedRate) },
+  { label: 'Tax Impact', value: (r) => amount(r.taxImpact) },
+  { label: 'Issue', value: (r) => r.category || '' },
+  { label: 'Severity', value: (r) => r.severity || '' },
+  { label: 'Tracking Status', value: (r) => trackingStatusLabel(r) },
+  { label: 'Still Short (+) / Excess (−)', value: (r) => amount(r.remainingShortfall) },
+  { label: 'First Seen', value: (r) => (r.firstSeenAt ? formatDate(r.firstSeenAt) : '') },
+  { label: 'Last Seen', value: (r) => (r.lastSeenAt ? formatDate(r.lastSeenAt) : '') },
+  { label: 'Runs Seen', value: (r) => r.timesSeen ?? '' },
+  { label: 'Description', value: (r) => r.description || '' },
+]
+
 // Issue tabs under the open-issue cards, as on the Issues tab (backend ISSUE_TABS
 // in api/tracked_issues.py); every open issue is in exactly one.
 const OPEN_ISSUE_TABS = [
@@ -168,7 +213,7 @@ function OpenIssueTabs({ counts, active, onChange }) {
   )
 }
 
-function SummaryCard({ tone, icon: Icon, value, label, breakdown, active, onClick }) {
+function SummaryCard({ tone, icon: Icon, value, label, breakdown, active, onClick, onDownload }) {
   return (
     <div className={`issues-summary-card issues-summary-card--${tone} ${active ? 'issues-summary-card--active' : ''}`}>
       <button className="issues-summary-card-clickarea" type="button" onClick={onClick}>
@@ -179,38 +224,51 @@ function SummaryCard({ tone, icon: Icon, value, label, breakdown, active, onClic
           {breakdown && <div className="issues-summary-breakdown">{breakdown}</div>}
         </div>
       </button>
+      {onDownload && (
+        <button
+          className="issues-summary-card-download"
+          type="button"
+          title={`Download CSV of ${label} issues`}
+          aria-label={`Download ${label} CSV`}
+          onClick={(event) => { event.stopPropagation(); onDownload() }}
+        >
+          <Download size={12} />
+        </button>
+      )}
     </div>
   )
 }
 
-/** Cards over every open issue (all runs); a click filters the list below. */
-function OpenIssueCards({ summary, view, onView }) {
+/** Cards over every open issue (all runs); a click filters the list below, the download icon saves its issues. */
+function OpenIssueCards({ summary, view, onView, onDownload }) {
   const n = (value) => Number(value || 0).toLocaleString()
   const pick = (next) => onView(view === next ? 'all' : next)
+  // No download icon on a card with nothing behind it.
+  const download = (card, count) => (Number(count || 0) > 0 ? () => onDownload(card) : undefined)
   return (
     <>
       <div className="issues-summary-grid issues-summary-grid--top">
         <SummaryCard tone="info" icon={ShieldAlert} value={n(summary.open)} label="Open Issues"
           breakdown={`All runs · tax impact ${formatCurrency(summary.openTaxImpact)}`}
-          active={view === 'all'} onClick={() => onView('all')} />
+          active={view === 'all'} onClick={() => onView('all')} onDownload={download('all', summary.open)} />
         <SummaryCard tone="success" icon={BadgeCheck} value={n(summary.openTdsDeducted)} label="TDS Deducted"
           breakdown="Open issues where some TDS was deducted"
-          active={view === 'tds_deducted'} onClick={() => pick('tds_deducted')} />
+          active={view === 'tds_deducted'} onClick={() => pick('tds_deducted')} onDownload={download('tds_deducted', summary.openTdsDeducted)} />
         <SummaryCard tone="danger" icon={BadgeX} value={n(summary.openTdsNotDeducted)} label="TDS Not Deducted"
           breakdown="Open issues with no TDS deducted"
-          active={view === 'tds_not_deducted'} onClick={() => pick('tds_not_deducted')} />
+          active={view === 'tds_not_deducted'} onClick={() => pick('tds_not_deducted')} onDownload={download('tds_not_deducted', summary.openTdsNotDeducted)} />
       </div>
       <div className="issues-summary-grid issues-summary-grid--five issues-summary-grid--split">
         <SummaryCard tone="danger" icon={AlertOctagon} value={n(summary.openHigh)} label="High Severity"
-          active={view === 'high'} onClick={() => pick('high')} />
+          active={view === 'high'} onClick={() => pick('high')} onDownload={download('high', summary.openHigh)} />
         <SummaryCard tone="warning" icon={AlertTriangle} value={n(summary.openMedium)} label="Medium Severity"
-          active={view === 'medium'} onClick={() => pick('medium')} />
+          active={view === 'medium'} onClick={() => pick('medium')} onDownload={download('medium', summary.openMedium)} />
         <SummaryCard tone="warning" icon={Wrench} value={n(summary.partlyCorrected)} label="Partly Corrected"
-          active={view === 'partial'} onClick={() => pick('partial')} />
+          active={view === 'partial'} onClick={() => pick('partial')} onDownload={download('partial', summary.partlyCorrected)} />
         <SummaryCard tone="info" icon={Sparkles} value={n(summary.openNewInLatestRun)} label="New in Latest Run"
-          active={view === 'new_latest'} onClick={() => pick('new_latest')} />
+          active={view === 'new_latest'} onClick={() => pick('new_latest')} onDownload={download('new_latest', summary.openNewInLatestRun)} />
         <SummaryCard tone="danger" icon={IndianRupee} value={formatCurrency(summary.openTaxImpact)} label="Open Tax Impact"
-          active={false} onClick={() => onView('all')} />
+          active={false} onClick={() => onView('all')} onDownload={download('all', summary.open)} />
       </div>
     </>
   )
@@ -298,12 +356,53 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
     setPage(1)
   }
 
+  // A card's download: every open issue behind its number (company / FY and the
+  // filter bar, like the count), read page by page - not only the page on screen.
+  const [downloading, setDownloading] = useState(false)
+  async function downloadCard(card) {
+    if (downloading) return
+    setDownloading(true)
+    const toastId = toast.loading('Preparing download…')
+    try {
+      const csv = createCsv(OPEN_ISSUE_CSV_COLUMNS)
+      let done = 0
+      for (let next = 1; ; next += 1) {
+        const data = await issuesService.getTrackedIssues({
+          status: 'open',
+          ...CARD_FILTERS[card],
+          page: next,
+          pageSize: EXPORT_PAGE_SIZE,
+          companyCode,
+          financialYear,
+          barFilters: JSON.parse(barFilterKey),
+        })
+        csv.add(data.items)
+        done += data.items.length
+        if (data.items.length < EXPORT_PAGE_SIZE || done >= data.total) {
+          if (done === 0) {
+            toast('No issues to download', { id: toastId })
+            return
+          }
+          break
+        }
+        toast.loading(`Preparing download… ${done.toLocaleString()} of ${data.total.toLocaleString()} issues`, { id: toastId })
+      }
+      const scope = [companyCode, String(financialYear).replace(/\s+/g, '')].filter(Boolean).join('-')
+      csv.download(`${CARD_FILE_NAMES[card]}${scope ? `-${scope}` : ''}.csv`)
+      toast.success(`Downloaded ${done.toLocaleString()} issues`, { id: toastId })
+    } catch (err) {
+      toast.error(err.message || 'Could not prepare the download', { id: toastId })
+    } finally {
+      setDownloading(false)
+    }
+  }
+
   const totalPages = Math.max(1, Math.ceil((result.total || 0) / PAGE_SIZE))
   const isResolved = status === 'resolved'
 
   return (
     <>
-    {showCards && summary && <OpenIssueCards summary={summary} view={cardView} onView={changeCardView} />}
+    {showCards && summary && <OpenIssueCards summary={summary} view={cardView} onView={changeCardView} onDownload={downloadCard} />}
     {showCards && summary?.openByIssueTab && <OpenIssueTabs counts={summary.openByIssueTab} active={issueTab} onChange={changeIssueTab} />}
     <div className="table-card issue-history-card">
       <div className="table-card-header">

@@ -147,3 +147,21 @@ def test_lines_saved_by_an_older_version_are_filled_in(db):
     db.commit()
     refresh_issue_state(db, ["1001"])
     assert _counts(db) == {"not_deducted": 1}
+
+
+def test_reports_page_search_narrows_counts_and_rows(db):
+    _save(db, {**REPORT, "vendor": "Vendor One", "vendorId": "V1", "vendorPan": "AAACV1234F"})
+    section = db.query(ReportLine.section).scalar()
+
+    def count(search):
+        return sum(c["count"] for c in category_summary(db, ReportFilters(search=search))["categories"])
+
+    assert count("") == 1
+    assert count("vendor one") == count("3190024299") == count("aaacv1234f") == 1
+    assert count("nothing like this") == 0
+    if section:
+        assert count(section.lower()) == 1  # the section is searched too
+    filters = ReportFilters(company_codes=["1001"], search="Vendor One")
+    assert len(category_rows(db, filters)["items"]) == 1
+    # The viewer's own search applies on top of the page's.
+    assert category_rows(db, filters, search="no such doc")["items"] == []

@@ -145,7 +145,8 @@ def list_tracked_issues(
     partial: bool = False,
     issue_tab: str = "",
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=1000),
+    # Up to 5000: the Open Issues card downloads read every page.
+    page_size: int = Query(50, ge=1, le=5000),
     bar: _BarFilters = Depends(),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

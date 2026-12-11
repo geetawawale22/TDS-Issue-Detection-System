@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from sqlalchemy import and_, case, extract, func
+from sqlalchemy import and_, case, extract, func, or_
 from sqlalchemy.orm import Session
 
 from db.models import LedgerLine, LedgerTotal, LedgerVendorTotal, ReportLine
@@ -49,6 +49,8 @@ class ReportFilters:
     month_range: tuple[date, date] | None = None
     vendor_code: str = ""
     section: str = ""
+    # Reports page search box (doc no, vendor, PAN, section, ...): every report, viewer and export.
+    search: str = ""
     # Second date range (viewer / export): on the posting date or the bill date.
     basis: str = "postingDate"
     period_from: date | None = None
@@ -94,7 +96,13 @@ class ReportFilters:
 
 
 def line_conditions(filters: ReportFilters) -> list[Any]:
-    return filters.conditions(ReportLine, ReportLine.bill_date)
+    conditions = filters.conditions(ReportLine, ReportLine.bill_date)
+    term = filters.search.lower()
+    if term:
+        # The page's search box: the viewer's search fields, and the section too.
+        like = f"%{_like(term)}%"
+        conditions.append(or_(ReportLine.search_text.like(like, escape="!"), func.lower(ReportLine.section).like(like, escape="!")))
+    return conditions
 
 
 def _view_conditions(status: str, search: str) -> list[Any]:
@@ -193,7 +201,7 @@ def category_rows(
     sort_column = SORT_COLUMNS.get(sort)
     by_category = tab not in CATEGORIES and sort_column is None
 
-    if search.strip():
+    if search.strip() or filters.search:
         # The text search is the slow part: run it once and work from its hits.
         hits = _search_hits(db, [*conditions, *in_tab])
         if hits is not None:

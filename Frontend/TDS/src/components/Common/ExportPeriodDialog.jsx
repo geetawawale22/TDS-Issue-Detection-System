@@ -80,7 +80,8 @@ export default function ExportPeriodDialog({
 
   const period = useMemo(() => {
     if (mode === 'month') return month ? { mode, basis, ...monthRange(month) } : null
-    if (mode === 'range') return from || to ? { mode, basis, from, to } : null
+    // A range needs both dates.
+    if (mode === 'range') return from && to ? { mode, basis, from, to } : null
     return { mode: 'all', basis, from: '', to: '' }
   }, [mode, basis, month, from, to])
 
@@ -132,7 +133,7 @@ export default function ExportPeriodDialog({
   else if (exporting) hint = `Preparing the file… ${exported.toLocaleString()} of ${(count || 0).toLocaleString()} ${recordLabel}`
   else if (tooManyForExcel) hint = `${count.toLocaleString()} ${recordLabel} are too many for one Excel file (limit ${MAX_EXCEL_ROWS.toLocaleString()}). Choose a shorter period, or export CSV.`
   else if (mode === 'month' && months.length === 0 && count != null) hint = 'No dated rows to export.'
-  else if (mode === 'range' && !from && !to) hint = 'Choose a from date, a to date, or both.'
+  else if (mode === 'range' && (!from || !to)) hint = 'Choose both a from date and a to date.'
   else if (rangeInvalid) hint = 'The from date is after the to date.'
 
   return (

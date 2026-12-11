@@ -70,9 +70,11 @@ function matchesFilters(group, filters, term) {
   if (filters.section !== 'all' && group.section !== filters.section) return false
   if (filters.reconcile === 'reconciled' && hasDifference(group)) return false
   if (filters.reconcile === 'difference' && !hasDifference(group)) return false
-  const created = String(group.createdAt || '').slice(0, 10)
-  if (filters.from && (!created || created < filters.from)) return false
-  if (filters.to && (!created || created > filters.to)) return false
+  // The Matched date range applies only once both dates are picked.
+  if (filters.from && filters.to) {
+    const created = String(group.createdAt || '').slice(0, 10)
+    if (!created || created < filters.from || created > filters.to) return false
+  }
   return matchesSearch(group, term)
 }
 

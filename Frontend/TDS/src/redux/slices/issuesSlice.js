@@ -529,10 +529,15 @@ function matchesDashboardSearch(row, search) {
     .filter(Boolean).join(' ').toLowerCase().includes(q)
 }
 
+// The Dashboard date range applies only once both From and To are picked.
+function dashboardDateRange(issues) {
+  const ready = Boolean(issues.dashboardDateFromFilter && issues.dashboardDateToFilter)
+  return ready ? [issues.dashboardDateFromFilter, issues.dashboardDateToFilter] : ['', '']
+}
+
 function hasDashboardFilters(state) {
   return Boolean(
-    state.issues.dashboardDateFromFilter
-    || state.issues.dashboardDateToFilter
+    dashboardDateRange(state.issues)[0]
     || state.issues.dashboardMonthFilter
     || state.issues.dashboardVendorCodeFilter !== 'all'
     || state.issues.dashboardVendorNameFilter !== 'all'
@@ -582,8 +587,6 @@ export function selectDashboardVendorCodeOptions(state) {
 export function selectDashboardIssues(state) {
   if (selectUsesTrackedIssues(state)) return state.issues.trackedDashboard.cells
   const {
-    dashboardDateFromFilter,
-    dashboardDateToFilter,
     dashboardMonthFilter,
     dashboardVendorCodeFilter,
     dashboardVendorNameFilter,
@@ -592,6 +595,8 @@ export function selectDashboardIssues(state) {
     dashboardTdsDeductionFilter,
     dashboardSearchFilter,
   } = state.issues
+
+  const [dashboardDateFromFilter, dashboardDateToFilter] = dashboardDateRange(state.issues)
 
   return selectActiveIssues(state).filter((issue) => {
     if (!matchesTdsDeductionFilter(issue, dashboardTdsDeductionFilter)) return false
@@ -618,8 +623,6 @@ export function selectDashboardIssues(state) {
  */
 export function selectDashboardTdsDeductionCounts(state) {
   const {
-    dashboardDateFromFilter,
-    dashboardDateToFilter,
     dashboardMonthFilter,
     dashboardVendorCodeFilter,
     dashboardVendorNameFilter,
@@ -627,6 +630,7 @@ export function selectDashboardTdsDeductionCounts(state) {
     dashboardSearchFilter,
   } = state.issues
 
+  const [dashboardDateFromFilter, dashboardDateToFilter] = dashboardDateRange(state.issues)
   const rows = selectActiveValidationRows(state).filter((row) => {
     if (!matchesDashboardSearch(row, dashboardSearchFilter)) return false
     const dateKey = issueDateKey(row)

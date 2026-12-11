@@ -64,7 +64,9 @@ export default function CategoryReportModal({ title, description, scope, summary
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
 
-  const hasDateRange = Boolean(dateFrom || dateTo)
+  // The range applies only once both dates are picked.
+  const hasDateRange = Boolean(dateFrom && dateTo)
+  const anyDate = Boolean(dateFrom || dateTo)
   const period = hasDateRange ? { mode: 'range', basis: dateField, from: dateFrom, to: dateTo } : undefined
   const params = useMemo(
     () => reportParams({ ...scope, period: hasDateRange ? { mode: 'range', basis: dateField, from: dateFrom, to: dateTo } : undefined }),
@@ -169,7 +171,8 @@ export default function CategoryReportModal({ title, description, scope, summary
                 onChange={setDateTo}
                 aria-label="To date"
               />
-              {hasDateRange && (
+              {anyDate && !hasDateRange && <span className="report-muted">Pick both dates to apply</span>}
+              {anyDate && (
                 <button className="btn btn-outline btn-sm" type="button" onClick={() => { setDateFrom(''); setDateTo('') }}>
                   Clear
                 </button>

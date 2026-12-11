@@ -88,6 +88,17 @@ def test_dashboard_search(db):
         1 for i in range(20) if i % 2 and i % 3)  # combines with the other filters
 
 
+def test_issue_status_report_page_search(db):
+    def count(page_search, **view):
+        return issue_status_rows(db, ReportFilters(search=page_search), **view)["total"]
+
+    assert issue_status_summary(db, ReportFilters(search="vendor 2"))["totals"]["count"] == 6
+    assert count("d07") == 1
+    assert count("") == 20
+    assert count("vendor 2", search="d05") == 1  # with the viewer's own search
+    assert count("vendor 2", search="d07") == 0
+
+
 def test_open_issue_cards(db):
     bar = tracked_issues._BarFilters([], [], [], [], [], [], None, None, "")
     cards = tracked_issues.tracked_issue_summary("", "", bar, ADMIN, db)

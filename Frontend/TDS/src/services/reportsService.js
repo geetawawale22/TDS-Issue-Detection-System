@@ -19,6 +19,8 @@ export function reportParams({ financialYear, filters, period } = {}) {
     month: filters.month || '',
     vendor_code: filters.vendorCode === 'all' ? '' : filters.vendorCode,
     section: filters.section === 'all' ? '' : filters.section,
+    // The page's search box (the viewers send their own search as `search`).
+    data_search: String(filters.search || '').trim(),
     basis: period?.basis || 'postingDate',
     period_from: (hasPeriod && period.from) || undefined,
     period_to: (hasPeriod && period.to) || undefined,
