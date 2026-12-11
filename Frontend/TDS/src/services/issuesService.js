@@ -38,6 +38,16 @@ const issuesService = {
     return data
   },
 
+  /**
+   * Newest analysis of the user's companies, shaped like an analysis result
+   * (serverOnly: its rows stay on the server), or null. Loaded when this
+   * browser has no copy of it (after a sign-in, another machine, a scheduled pull).
+   */
+  async getLatestAnalysis() {
+    const { data } = await api.get('/tracked-issues/latest-analysis', { skipGlobalLoader: true, cache: false })
+    return data.analysis || null
+  },
+
   /** When the newest analysis ran for the company on screen ({ createdAt: null } if never). */
   async getLastRun(companyCode = '') {
     const { data } = await api.get('/tracked-issues/last-run', { params: { company_code: companyCode || '' }, skipGlobalLoader: true })

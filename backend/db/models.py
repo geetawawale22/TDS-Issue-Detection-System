@@ -289,6 +289,10 @@ class RuleRun(Base):
     partially_corrected = Column(Integer, nullable=False, default=0)
     run_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+    # JSON: what the browser shows of the run without its rows (stats, LDC
+    # utilization, FY, ...), so the latest analysis loads after a sign-in or on
+    # another machine (services/run_summary.py). NULL for runs saved before it.
+    summary = Column(Text, nullable=True)
 
 
 class TrackedIssue(Base):

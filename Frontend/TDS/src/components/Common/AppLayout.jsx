@@ -5,9 +5,10 @@ import Sidebar from '@/components/Sidebar/Sidebar'
 import Navbar from '@/components/Navbar/Navbar'
 import PageLoader, { GlobalPageLoader } from '@/components/Common/PageLoader'
 import {
-  toggleSidebar, setSidebarCollapsed, setDataSourceLabel, setLastSyncTime, setSyncStatus,
+  toggleSidebar, setSidebarCollapsed, setDataSourceLabel, setLastSyncTime, setSyncStatus, setFinancialYear,
 } from '@/redux/slices/appSlice'
-import { clearUpload } from '@/redux/slices/issuesSlice'
+import { clearUpload, uploadSucceeded } from '@/redux/slices/issuesSlice'
+import { cachedUploadRestored, store } from '@/redux/store'
 import { loadCorrectionRegister } from '@/redux/correctionRegister'
 import issuesService from '@/services/issuesService'
 import { resumeSapAnalysisJob } from '@/utils/sapAnalysisJob'
@@ -48,7 +49,8 @@ export default function AppLayout() {
     checkedRunRef.current = cachedRunId
     issuesService.ruleRunExists(cachedRunId)
       .then((exists) => {
-        if (exists) return
+        // Kept, or another analysis (e.g. the latest from the server) is already on screen.
+        if (exists || store.getState().issues.uploadMeta?.tracking?.runId !== cachedRunId) return
         dispatch(clearUpload())
         dispatch(setDataSourceLabel('No SAP data loaded'))
         dispatch(setLastSyncTime('Not yet'))
@@ -58,6 +60,36 @@ export default function AppLayout() {
         // Backend unreachable: keep the copy rather than blank the page.
       })
   }, [cachedRunId, dispatch])
+
+  // The latest analysis stays on screen across refreshes and sign-ins. The
+  // browser's copy is gone after a sign-out, on another machine, and never
+  // has a scheduled SAP pull, so on opening the app the newest analysis of the
+  // user's companies is loaded from the server (scoped to them there) when this
+  // browser has none or an older one. It opens like a large SAP pull: every
+  // page reads its rows from the server.
+  useEffect(() => {
+    let cancelled = false
+    cachedUploadRestored
+      .then(() => issuesService.getLatestAnalysis())
+      .then(async (analysis) => {
+        const serverRunId = analysis?.tracking?.runId
+        if (cancelled || !serverRunId) return
+        const localRunId = store.getState().issues.uploadMeta?.tracking?.runId ?? null
+        if (localRunId === serverRunId) return
+        // A newer copy here (an analysis just run) stays, unless its run was deleted.
+        if (localRunId && localRunId > serverRunId && await issuesService.ruleRunExists(localRunId).catch(() => true)) return
+        if (cancelled) return
+        dispatch(uploadSucceeded(analysis))
+        dispatch(setDataSourceLabel(analysis.fileName || 'SAP data'))
+        dispatch(setSyncStatus('synced'))
+        // With no FY picked in this session, show the analysis's FY so its rows aren't hidden.
+        if (analysis.financialYear && !sessionStorage.getItem('tds_selected_financial_year')) {
+          dispatch(setFinancialYear(analysis.financialYear))
+        }
+      })
+      .catch(() => { /* backend unreachable: keep what this browser has */ })
+    return () => { cancelled = true }
+  }, [dispatch])
 
   // "Last analysed": the newest run's date and time from the server, so it is
   // right after a reload, on another machine, and for scheduled SAP pulls.

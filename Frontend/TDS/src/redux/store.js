@@ -22,8 +22,10 @@ export const store = configureStore({
 
 // Uploads too large for localStorage are kept in IndexedDB, which can only be
 // read asynchronously, so bring the last one back once the store exists.
-if (typeof window !== 'undefined' && !store.getState().issues.uploadMeta) {
-  readCachedLastUpload().then((cached) => {
+// Settles once that read is done, so the latest-analysis check (AppLayout)
+// compares with the copy actually kept here.
+export const cachedUploadRestored = typeof window !== 'undefined' && !store.getState().issues.uploadMeta
+  ? readCachedLastUpload().then((cached) => {
     if (!cached || store.getState().issues.uploadMeta) return
     store.dispatch(restoreLastUpload(cached))
     store.dispatch(setDataSourceLabel(cached.uploadMeta?.fileName || 'SAP data'))
@@ -36,4 +38,4 @@ if (typeof window !== 'undefined' && !store.getState().issues.uploadMeta) {
       if (financialYear) store.dispatch(setFinancialYear(financialYear))
     }
   })
-}
+  : Promise.resolve()

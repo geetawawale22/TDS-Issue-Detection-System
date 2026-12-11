@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from core.dependencies import get_current_user, get_user_company_codes
 from db.database import get_db
 from db.models import RuleRun, TrackedIssue, User
+from services import run_summary
 from services.issue_tracker import manual_resolve, tracked_issue_to_dict
 from services.ledger_store import NO_SECTION, financial_year_range, refresh_document_state
 from services.ledger_totals import month_range
@@ -506,6 +507,21 @@ def last_rule_run(
         "createdAt": latest.created_at.isoformat() if latest.created_at else None,
         "source": latest.source,
     }
+
+
+@router.get("/latest-analysis")
+def latest_analysis(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """The newest analysis of any of the user's companies, as the browser loads
+    an analysis result (services/run_summary.py), for when the browser has no
+    copy of it: after a sign-in, on another machine, after a scheduled pull.
+    ``analysis`` is None with no run, or when the newest run was saved before
+    runs kept their summary."""
+    codes = _codes_in_view(current_user, db)
+    latest = _latest_run(db, codes)
+    return {"analysis": run_summary.latest_analysis(db, latest, codes) if latest else None}
 
 
 @router.get("/runs/{run_id}/exists")

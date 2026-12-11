@@ -44,7 +44,7 @@ const CRORE = 10000000
 const toCrore = (value) => roundToTwo(Number(value || 0) / CRORE)
 const TOP_LIMIT_BARS = 5
 const TOP_TREND_LINES = 4
-// Expanded charts: the top 10 only, with no "Other" bar / line.
+// Expanded charts: the top 10 only, with no "Other" line.
 const TOP_EXPANDED = 10
 const TREND_COLORS = ['#E01330', '#2563EB', '#10B981', '#F59E0B', '#64748B']
 const TREND_COLORS_EXPANDED = [
@@ -289,30 +289,16 @@ export default function ThresholdMonitoring() {
       .sort((a, b) => (b.used - a.used) || (Number(b.limit || 0) - Number(a.limit || 0)))
   }, [currentLdcUtilization, unusedActiveCertificates])
 
-  // Card: top 5 plus an "Other (n)" bar. Expanded: top 10, no "Other".
-  const buildLimitVsUsedData = (top, withOther) => {
-    const visible = ldcActivePans.slice(0, top)
-    const rest = ldcActivePans.slice(top)
-    const data = visible.map((row) => ({
-      certificate: row.pan,
-      vendor: `${row.vendor || '—'} · ${row.certificates.join(', ')}`,
-      limit: toCrore(row.limit),
-      used: toCrore(row.used),
-      available: row.available == null ? null : toCrore(row.available),
-    }))
-    if (withOther && rest.length) {
-      data.push({
-        certificate: `Other (${rest.length})`,
-        vendor: 'Remaining active PANs',
-        limit: toCrore(rest.reduce((sum, row) => sum + (Number(row.limit) || 0), 0)),
-        used: toCrore(rest.reduce((sum, row) => sum + (Number(row.used) || 0), 0)),
-        available: toCrore(rest.reduce((sum, row) => sum + (Number(row.available) || 0), 0)),
-      })
-    }
-    return data
-  }
-  const ldcLimitVsUsedData = useMemo(() => buildLimitVsUsedData(TOP_LIMIT_BARS, true), [ldcActivePans]) // eslint-disable-line react-hooks/exhaustive-deps
-  const ldcLimitVsUsedExpanded = useMemo(() => buildLimitVsUsedData(TOP_EXPANDED, false), [ldcActivePans]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Card: top 5 PANs. Expanded: top 10. No "Other" bar: only the PANs themselves.
+  const buildLimitVsUsedData = (top) => ldcActivePans.slice(0, top).map((row) => ({
+    certificate: row.pan,
+    vendor: `${row.vendor || '—'} · ${row.certificates.join(', ')}`,
+    limit: toCrore(row.limit),
+    used: toCrore(row.used),
+    available: row.available == null ? null : toCrore(row.available),
+  }))
+  const ldcLimitVsUsedData = useMemo(() => buildLimitVsUsedData(TOP_LIMIT_BARS), [ldcActivePans]) // eslint-disable-line react-hooks/exhaustive-deps
+  const ldcLimitVsUsedExpanded = useMemo(() => buildLimitVsUsedData(TOP_EXPANDED), [ldcActivePans]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Card: top 4 lines plus "Other". Expanded: top 10 lines, no "Other".
   const buildTrendSeries = (top, withOther) => {
@@ -327,11 +313,13 @@ export default function ThresholdMonitoring() {
 
     for (const row of rowsWithMonthlyUsage) {
       const key = topCertificates.has(row.certificateNumber) ? row.certificateNumber : 'Other'
-      if (key === 'Other' && !withOther) continue
       for (const item of row.monthlyUsage) {
+        // Every certificate's months make the axis, so the expanded chart (top 10,
+        // no "Other" line) covers the same months as the card.
         if (!months.has(item.monthKey)) {
           months.set(item.monthKey, { monthKey: item.monthKey, month: item.month })
         }
+        if (key === 'Other' && !withOther) continue
         const monthRow = months.get(item.monthKey)
         monthRow[key] = (monthRow[key] || 0) + Number(item.used || 0)
       }

@@ -947,7 +947,7 @@ class _Totals:
         carried_open = open_in_scope.filter(
             (TrackedIssue.last_seen_run_id != run_id) | TrackedIssue.last_seen_run_id.is_(None)
         ).count()
-        return {
+        summary = {
             "uploadId": job.id,
             **(self.first or {}),
             "serverOnly": True,
@@ -974,6 +974,11 @@ class _Totals:
                 "batches": job.batches_total,
             },
         }
+        # Kept on the run, so the pull can be opened from the server later (services/run_summary.py).
+        from services.run_summary import save_run_summary
+
+        save_run_summary(db, run_id, summary, summary["financialYear"])
+        return summary
 
 
 def _summary_from_result(result: dict[str, Any]) -> dict[str, Any]:

@@ -26,7 +26,7 @@ from db.bulk import insert_rows
 from db.models import RuleRun, UploadRow
 
 # Runs whose rows are kept; older runs' rows are deleted when a new run saves.
-KEEP_RUNS = 2  # an 82k-row pull is ~110-200 MB here
+KEEP_RUNS = 2  # an 82k-row pull is ~110-200 MB here; each company's newest run is kept too
 
 # Issues page OPEN_ISSUE_TABS: report category -> tab under the cards.
 ISSUE_TAB_BY_CATEGORY = {
@@ -191,11 +191,24 @@ def build_upload_rows(run_id: int, seq_start: int, validation_rows: list[dict[st
     return mappings
 
 
+def runs_to_keep(db: Session) -> list[int]:
+    """Runs whose rows stay: the newest KEEP_RUNS, and each company's newest run,
+    so every company's latest analysis can still be opened (services/run_summary.py)."""
+    keep: list[int] = []
+    covered: set[str] = set()
+    for run_id, codes in db.query(RuleRun.id, RuleRun.company_codes).order_by(RuleRun.id.desc()):
+        companies = {code for code in (codes or "").split(",") if code}
+        if len(keep) < KEEP_RUNS or not companies <= covered:
+            keep.append(run_id)
+        covered |= companies
+    return keep
+
+
 def save_upload_rows(db: Session, run_id: int, validation_rows: list[dict[str, Any]], issues: list[dict[str, Any]]) -> int:
     """Add one batch's rows to the run; on its first batch, drop old runs' rows."""
     last_seq = db.query(func.max(UploadRow.seq)).filter(UploadRow.run_id == run_id).scalar()
     if last_seq is None:
-        keep = [row.id for row in db.query(RuleRun.id).order_by(RuleRun.id.desc()).limit(KEEP_RUNS)]
+        keep = runs_to_keep(db)
         if run_id not in keep:
             keep.append(run_id)
         db.query(UploadRow).filter(UploadRow.run_id.notin_(keep)).delete(synchronize_session=False)

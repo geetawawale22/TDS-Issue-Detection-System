@@ -2200,12 +2200,20 @@ def run_analysis(
             logger.exception("Saving ledger lines failed for %s %s", source, filename)
             tracking["ledgerError"] = "Ledger lines could not be saved for this run."
 
-    # A batch of a large pull sends no rows to the browser. Its rows are saved
-    # for the Issues page (services/upload_rows.py), its issues and lines as above.
-    if not browser_rows and tracking.get("runId"):
+    # The run's rows are saved for the Issues page (services/upload_rows.py):
+    # a batch of a large pull sends none to the browser, and every run can be
+    # opened from the server later (after a sign-in, on another machine,
+    # services/run_summary.py). Only a batch fails on it; an upload still loads.
+    if tracking.get("runId"):
         from services.upload_rows import save_upload_rows
 
-        save_upload_rows(db, tracking["runId"], validation_rows, issues)
+        try:
+            save_upload_rows(db, tracking["runId"], validation_rows, issues)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            if batch is not None:
+                raise
+            logger.exception("Saving the rows of run %s failed", tracking["runId"])
 
     # In-app notifications. A batch of a large pull adds its LDC alerts and
     # collects its PAN problems; the pull raises the rest once it has finished
@@ -2222,7 +2230,7 @@ def run_analysis(
 
     # A batch of a large pull sends no rows to the browser: its issues and
     # lines are saved, and every page reads them from there.
-    return {
+    result = {
         "uploadId": str(uuid4()),
         "fileName": filename,
         "fileNames": filenames,
@@ -2245,6 +2253,13 @@ def run_analysis(
         # Without the rows, the browser can't tell which FY the data is in.
         **({} if browser_rows else {"financialYearCounts": _financial_year_counts(transactions)}),
     }
+    # A whole run (not one batch of a large pull, whose pull saves its own): keep
+    # its summary so it can be opened from the server later.
+    if batch is None and run_id:
+        from services.run_summary import financial_year_of, save_run_summary
+
+        save_run_summary(db, run_id, result, financial_year_of(txn.posting_date for txn in transactions))
+    return result
 
 
 def _financial_year_counts(transactions) -> dict[str, int]:
