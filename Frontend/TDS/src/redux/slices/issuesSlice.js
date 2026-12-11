@@ -174,6 +174,8 @@ const initialState = {
   dashboardSectionFilter:    'all',
   dashboardIssueTypeFilter:  'all',
   dashboardTdsDeductionFilter: 'all',
+  // Free text from the Dashboard search box: doc no, vendor code / name, PAN, section, issue type.
+  dashboardSearchFilter: '',
   // Saved issues of every run (tracked_issues) as the Dashboard shows them:
   // { cells, topVendors } added up on the server under the Dashboard filters.
   // null until loaded; the Dashboard then falls back to the latest upload's issues.
@@ -237,6 +239,7 @@ const issuesSlice = createSlice({
     setDashboardSectionFilter:    (state, action) => { state.dashboardSectionFilter    = action.payload },
     setDashboardIssueTypeFilter:  (state, action) => { state.dashboardIssueTypeFilter  = action.payload },
     setDashboardTdsDeductionFilter: (state, action) => { state.dashboardTdsDeductionFilter = action.payload },
+    setDashboardSearchFilter:     (state, action) => { state.dashboardSearchFilter     = action.payload },
     openDrawer:       (state, action) => { state.selectedIssueId = action.payload; state.drawerOpen = true },
     closeDrawer:      (state)         => { state.drawerOpen      = false },
     resetFilters:     (state)         => {
@@ -255,6 +258,7 @@ const issuesSlice = createSlice({
       state.dashboardSectionFilter = 'all'
       state.dashboardIssueTypeFilter = 'all'
       state.dashboardTdsDeductionFilter = 'all'
+      state.dashboardSearchFilter = ''
     },
 
     uploadStarted: (state) => {
@@ -316,6 +320,7 @@ const issuesSlice = createSlice({
       state.dashboardSectionFilter = 'all'
       state.dashboardIssueTypeFilter = 'all'
       state.dashboardTdsDeductionFilter = 'all'
+      state.dashboardSearchFilter = ''
       saveLastUpload(state)
     },
     // Register loaded from the backend: re-apply it to the upload on screen.
@@ -369,7 +374,7 @@ export const {
   setStatusFilter, setIssueTypeFilter, setIssueDateRange, setProfitCenterFilter, setDashboardDateFromFilter,
   setDashboardDateToFilter, setDashboardMonthFilter, setDashboardVendorCodeFilter,
   setDashboardVendorNameFilter, setDashboardSectionFilter, setDashboardIssueTypeFilter,
-  setDashboardTdsDeductionFilter,
+  setDashboardTdsDeductionFilter, setDashboardSearchFilter,
   openDrawer, closeDrawer, resetFilters, resetDashboardFilters,
   uploadStarted, uploadProgress, uploadSucceeded, uploadFailed, restoreLastUpload, clearUpload,
   setCorrectionGroups, correctionGroupUpdated,
@@ -515,6 +520,15 @@ export function issueDateKey(issue) {
   return d.toISOString().slice(0, 10)
 }
 
+// Dashboard search box: the same fields the server searches (doc no, vendor
+// code / name, PAN, section, issue type), case-insensitive "contains".
+function matchesDashboardSearch(row, search) {
+  const q = String(search ?? '').trim().toLowerCase()
+  if (!q) return true
+  return [row.docNo, row.vendorId, row.vendor, row.vendorPan, row.section, row.category, row.issueTypeLabel]
+    .filter(Boolean).join(' ').toLowerCase().includes(q)
+}
+
 function hasDashboardFilters(state) {
   return Boolean(
     state.issues.dashboardDateFromFilter
@@ -525,6 +539,7 @@ function hasDashboardFilters(state) {
     || state.issues.dashboardSectionFilter !== 'all'
     || state.issues.dashboardIssueTypeFilter !== 'all'
     || state.issues.dashboardTdsDeductionFilter !== 'all'
+    || Boolean((state.issues.dashboardSearchFilter || '').trim())
   )
 }
 
@@ -575,10 +590,12 @@ export function selectDashboardIssues(state) {
     dashboardSectionFilter,
     dashboardIssueTypeFilter,
     dashboardTdsDeductionFilter,
+    dashboardSearchFilter,
   } = state.issues
 
   return selectActiveIssues(state).filter((issue) => {
     if (!matchesTdsDeductionFilter(issue, dashboardTdsDeductionFilter)) return false
+    if (!matchesDashboardSearch(issue, dashboardSearchFilter)) return false
     const dateKey = issueDateKey(issue)
     if (dashboardDateFromFilter && (!dateKey || dateKey < dashboardDateFromFilter)) return false
     if (dashboardDateToFilter && (!dateKey || dateKey > dashboardDateToFilter)) return false
@@ -607,9 +624,11 @@ export function selectDashboardTdsDeductionCounts(state) {
     dashboardVendorCodeFilter,
     dashboardVendorNameFilter,
     dashboardSectionFilter,
+    dashboardSearchFilter,
   } = state.issues
 
   const rows = selectActiveValidationRows(state).filter((row) => {
+    if (!matchesDashboardSearch(row, dashboardSearchFilter)) return false
     const dateKey = issueDateKey(row)
     if (dashboardDateFromFilter && (!dateKey || dateKey < dashboardDateFromFilter)) return false
     if (dashboardDateToFilter && (!dateKey || dateKey > dashboardDateToFilter)) return false

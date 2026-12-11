@@ -108,7 +108,7 @@ export default function SearchableSelect({
               onKeyDown={handleKeyDown}
             />
           </div>
-          <div className="searchable-select-options" role="listbox" ref={listRef}>
+          <div className="searchable-select-options searchable-select-single" role="listbox" ref={listRef}>
             {items.map(([optionValue, label], index) => (
               <button
                 className={`case-filter-menu-option ${optionValue === value ? 'is-active' : ''} ${index === active ? 'is-focused' : ''}`}

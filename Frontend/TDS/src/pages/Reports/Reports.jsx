@@ -10,6 +10,7 @@ import ReportViewModal from '@/components/Common/ReportViewModal'
 import ExportPeriodDialog from '@/components/Common/ExportPeriodDialog'
 import MultiSelectFilter from '@/components/Common/MultiSelectFilter'
 import DateInput from '@/components/Common/DateInput'
+import SearchableSelect from '@/components/Common/SearchableSelect'
 import CategoryReportModal from './CategoryReportModal'
 import IssueStatusReportModal from './IssueStatusReportModal'
 import { selectFyScopedIssues, selectIsLive } from '@/redux/slices/issuesSlice'
@@ -137,7 +138,10 @@ export default function Reports() {
     [selectedCompanyCode],
   )
   const hasFilters = Object.keys(EMPTY_FILTERS).some((key) => String(filters[key]) !== String(defaultFilters[key]))
-  const setFilter = (key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value }))
+  const vendorSelectOptions = useMemo(() => vendorOptions.map(([code, name]) => (
+    [code, name && name !== code ? `${code} (${name})` : code]
+  )), [vendorOptions])
+  const sectionSelectOptions = useMemo(() => sectionOptions.map((section) => [section, section]), [sectionOptions])
   // Date range and Month are one filter: only one of them applies at a time.
   const [periodMode, setPeriodMode] = useState(() => (filters.month ? 'month' : 'date'))
   const changePeriodMode = (mode) => {
@@ -303,22 +307,29 @@ export default function Reports() {
               <DateInput type="month" value={filters.month} onChange={(value) => setFilters((prev) => ({ ...prev, month: value, dateFrom: '', dateTo: '' }))} />
             </label>
           )}
-          <label className="reports-filter-control">
+          {/* div, not label: the dropdown holds its own search box and buttons. */}
+          <div className="reports-filter-control">
             <span>Vendor Code</span>
-            <select className="filter-select" value={filters.vendorCode} onChange={setFilter('vendorCode')}>
-              <option value="all">All Vendor Codes</option>
-              {vendorOptions.map(([code, name]) => (
-                <option key={code} value={code}>{name && name !== code ? `${code} (${name})` : code}</option>
-              ))}
-            </select>
-          </label>
-          <label className="reports-filter-control">
+            <SearchableSelect
+              aria-label="Vendor Code"
+              allLabel="All Vendor Codes"
+              placeholder="Search code or vendor name…"
+              options={vendorSelectOptions}
+              value={filters.vendorCode}
+              onChange={(value) => setFilters((prev) => ({ ...prev, vendorCode: value }))}
+            />
+          </div>
+          <div className="reports-filter-control">
             <span>Section</span>
-            <select className="filter-select" value={filters.section} onChange={setFilter('section')}>
-              <option value="all">All Sections</option>
-              {sectionOptions.map((section) => <option key={section} value={section}>{section}</option>)}
-            </select>
-          </label>
+            <SearchableSelect
+              aria-label="Section"
+              allLabel="All Sections"
+              placeholder="Search section…"
+              options={sectionSelectOptions}
+              value={filters.section}
+              onChange={(value) => setFilters((prev) => ({ ...prev, section: value }))}
+            />
+          </div>
           <button
             className="filter-reset-btn reports-filter-reset"
             type="button"

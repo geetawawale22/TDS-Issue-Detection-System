@@ -634,6 +634,7 @@ def transaction_counts(
     vendor_code: str = "",
     vendor_name: str = "",
     section: str = "",
+    search: str = "",
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -645,7 +646,7 @@ def transaction_counts(
     companies = _allowed_companies(current_user, db)
     ranges = [r for r in (financial_year_range(financial_year), month_range(month) if month.strip() else None) if r]
     period = split_period([*(r[0] for r in ranges), date_from], [*(r[1] for r in ranges), date_to])
-    vendor_code, vendor_name, section = vendor_code.strip(), vendor_name.strip(), section.strip()
+    vendor_code, vendor_name, section, search = vendor_code.strip(), vendor_name.strip(), section.strip(), search.strip()
 
     def scope(model) -> list[Any]:
         conditions: list[Any] = []
@@ -666,11 +667,21 @@ def transaction_counts(
         row = db.query(
             func.count(LedgerLine.id),
             func.coalesce(func.sum(case((LedgerLine.tds_amount != 0, 1), else_=0)), 0),
-        ).filter(*scope(LedgerLine), *dates).one()
+        ).filter(*scope(LedgerLine), *searched, *dates).one()
         return int(row[0] or 0), int(row[1] or 0)
 
+    # Dashboard search box: the line's doc no, vendor, PAN or section. The stored
+    # totals can't answer it, so a search counts the lines themselves.
+    searched: list[Any] = []
+    if search:
+        like = f"%{search}%"
+        searched.append(or_(
+            LedgerLine.doc_no.ilike(like), LedgerLine.vendor_code.ilike(like), LedgerLine.vendor_name.ilike(like),
+            LedgerLine.vendor_pan.ilike(like), LedgerLine.section.ilike(like), LedgerLine.section_label.ilike(like),
+        ))
+
     has_vendor = bool(vendor_code or vendor_name)
-    if (has_vendor and section) or not totals_ready(db, companies, company_code.strip()):
+    if search or (has_vendor and section) or not totals_ready(db, companies, company_code.strip()):
         dates = []
         if period.start:
             dates.append(LedgerLine.posting_date >= period.start)

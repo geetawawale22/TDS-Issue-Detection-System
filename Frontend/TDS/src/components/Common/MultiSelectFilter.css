@@ -79,7 +79,8 @@
   color: var(--color-primary);
 }
 
-/* Single-choice dropdown with a search box (components/Common/SearchableSelect.jsx).
+/* Search box in the dropdowns: SearchableSelect (single choice, .searchable-select-single)
+   and MultiSelectFilter (checkboxes, long lists).
    The search box stays put while the options scroll under it. */
 .searchable-select-list {
   display: flex;
@@ -119,15 +120,15 @@
   min-height: 0;
 }
 
-.searchable-select-options .case-filter-menu-option {
+.searchable-select-single .case-filter-menu-option {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.searchable-select-options .case-filter-menu-option.is-focused { background: #F1F5F9; }
-.searchable-select-options .case-filter-menu-option.is-active { background: #EEF2FF; color: var(--color-primary); font-weight: 600; }
+.searchable-select-single .case-filter-menu-option.is-focused { background: #F1F5F9; }
+.searchable-select-single .case-filter-menu-option.is-active { background: #EEF2FF; color: var(--color-primary); font-weight: 600; }
 
 .searchable-select-note {
   padding: 8px 9px;

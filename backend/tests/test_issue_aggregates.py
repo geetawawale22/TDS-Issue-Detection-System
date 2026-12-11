@@ -73,6 +73,21 @@ def test_dashboard_filters(db):
     assert [vendor["vendorCode"] for vendor in options["vendors"]] == ["V0", "V1", "V2"]
 
 
+def test_dashboard_search(db):
+    def total(search):
+        return sum(cell["count"] for cell in _dashboard(db, search=search)["cells"])
+
+    assert total("d07") == 1  # doc no, any case
+    assert total("vendor 2") == 6  # vendor name
+    assert total("V0") == 7  # vendor code (V0 has no name)
+    assert total("194") == 10  # section
+    assert total("wrong tds") == 10  # issue type
+    assert total("  ") == 20  # blank = no search
+    assert total("nothing like this") == 0
+    assert sum(cell["count"] for cell in _dashboard(db, search="vendor", company_code="1001")["cells"]) == sum(
+        1 for i in range(20) if i % 2 and i % 3)  # combines with the other filters
+
+
 def test_open_issue_cards(db):
     bar = tracked_issues._BarFilters([], [], [], [], [], [], None, None, "")
     cards = tracked_issues.tracked_issue_summary("", "", bar, ADMIN, db)

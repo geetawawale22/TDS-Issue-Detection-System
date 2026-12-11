@@ -32,6 +32,16 @@ def _in_selection(query, company_code: str = "", financial_year: str = ""):
     return query
 
 
+def _search_condition(text: str):
+    """Free-text search (TDS Analysis bar, Dashboard): doc no, vendor, PAN, section, issue type."""
+    like = f"%{text.strip()}%"
+    return or_(
+        TrackedIssue.doc_no.ilike(like), TrackedIssue.vendor_name.ilike(like),
+        TrackedIssue.vendor_code.ilike(like), TrackedIssue.vendor_pan.ilike(like),
+        TrackedIssue.section.ilike(like), TrackedIssue.category.ilike(like),
+    )
+
+
 class _BarFilters:
     """The TDS Analysis filter bar (vendor, section, doc type, ...), as query parameters."""
 
@@ -60,12 +70,7 @@ class _BarFilters:
 
     def apply(self, query):
         if self.search:
-            like = f"%{self.search}%"
-            query = query.filter(or_(
-                TrackedIssue.doc_no.ilike(like), TrackedIssue.vendor_name.ilike(like),
-                TrackedIssue.vendor_code.ilike(like), TrackedIssue.vendor_pan.ilike(like),
-                TrackedIssue.section.ilike(like), TrackedIssue.category.ilike(like),
-            ))
+            query = query.filter(_search_condition(self.search))
         if self.vendor:
             query = query.filter(func.coalesce(TrackedIssue.vendor_name, TrackedIssue.vendor_code).in_(self.vendor))
         if self.section:
@@ -394,6 +399,7 @@ def dashboard(
     section: str = "",
     issue_type: str = "",
     tds: Literal["", "deducted", "not_deducted"] = "",
+    search: str = "",
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -421,6 +427,8 @@ def dashboard(
         conditions.append(or_(TrackedIssue.category == issue_type.strip(), TrackedIssue.issue_type == issue_type.strip()))
     if tds:
         conditions.append(_tds_deducted() if tds == "deducted" else ~_tds_deducted())
+    if search.strip():
+        conditions.append(_search_condition(search))
 
     year, month_of_year = extract("year", TrackedIssue.posting_date), extract("month", TrackedIssue.posting_date)
     partly = case((and_(TrackedIssue.status == "open", TrackedIssue.remaining_shortfall.isnot(None)), 1), else_=0)

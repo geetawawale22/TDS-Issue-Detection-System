@@ -100,6 +100,32 @@ def test_totals_give_the_same_answers_as_the_lines(db):
     assert _answers(db) == from_lines
 
 
+def test_transaction_count_search_counts_the_lines(db):
+    def count(**values):
+        return ledger.transaction_counts(**{
+            "company_code": "", "financial_year": "", "date_from": None, "date_to": None, "month": "",
+            "vendor_code": "", "vendor_name": "", "section": "", **values,
+        }, current_user=ADMIN, db=db)
+
+    rebuild_totals(db, ["1001", "1079"])
+    mark_ready(db, ["1001", "1079"])
+    db.commit()
+    lines = db.query(LedgerLine).all()
+    for search, matches in [
+        ("d7", lambda line: "d7" in line.doc_no.lower()),
+        ("vendor 3", lambda line: line.vendor_name == "Vendor 3"),
+        ("194", lambda line: bool(line.section)),
+        ("393", lambda line: line.section == "194C"),  # the section label
+    ]:
+        expected = [line for line in lines if matches(line)]
+        result = count(search=search)
+        assert result["transactions"] == len(expected), search
+        assert result["tdsDeducted"] == sum(1 for line in expected if line.tds_amount), search
+    assert count(search="")["transactions"] == len(lines)
+    assert count(search="V1", month="2026-05")["transactions"] == sum(
+        1 for line in lines if line.vendor_code == "V1" and line.posting_date and line.posting_date.strftime("%Y-%m") == "2026-05")
+
+
 def test_rebuilding_some_months_keeps_the_others(db):
     rebuild_totals(db, ["1001", "1079"])
     mark_ready(db, ["1001", "1079"])

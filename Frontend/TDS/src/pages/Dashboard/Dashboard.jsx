@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import DateInput from '@/components/Common/DateInput'
 import SearchableSelect from '@/components/Common/SearchableSelect'
+import SearchInput from '@/components/Common/SearchInput'
 import { useDispatch, useSelector } from 'react-redux'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -20,7 +21,7 @@ import {
   selectDashboardKpis, selectIsLive, selectTrackedScope, selectUsesTrackedIssues, setTrackedDashboard, setTrackedOptions, setDashboardDateFromFilter,
   setDashboardDateToFilter, setDashboardMonthFilter, setDashboardSectionFilter,
   setDashboardVendorCodeFilter,
-  setDashboardTdsDeductionFilter, selectDashboardTdsDeductionCounts,
+  setDashboardTdsDeductionFilter, selectDashboardTdsDeductionCounts, setDashboardSearchFilter,
 } from '@/redux/slices/issuesSlice'
 import '@/components/Common/Common.css'
 import './Dashboard.css'
@@ -60,7 +61,17 @@ export default function Dashboard() {
     dashboardSectionFilter,
     dashboardIssueTypeFilter,
     dashboardTdsDeductionFilter,
+    dashboardSearchFilter = '',
   } = useSelector((s) => s.issues)
+  const searchText = dashboardSearchFilter.trim()
+  // What is typed shows at once; the Dashboard reloads once typing pauses.
+  const [searchDraft, setSearchDraft] = useState(dashboardSearchFilter)
+  useEffect(() => { setSearchDraft(dashboardSearchFilter) }, [dashboardSearchFilter])
+  useEffect(() => {
+    if (searchDraft === dashboardSearchFilter) return undefined
+    const timer = setTimeout(() => dispatch(setDashboardSearchFilter(searchDraft)), 400)
+    return () => clearTimeout(timer)
+  }, [dispatch, searchDraft, dashboardSearchFilter])
   // Date range and Month are one filter: only one of them applies at a time.
   const [periodMode, setPeriodMode] = useState(dashboardMonthFilter ? 'month' : 'date')
   const changePeriodMode = (mode) => {
@@ -88,6 +99,7 @@ export default function Dashboard() {
       section: dashboardSectionFilter !== 'all' ? dashboardSectionFilter : '',
       issue_type: dashboardIssueTypeFilter !== 'all' ? dashboardIssueTypeFilter : '',
       tds: dashboardTdsDeductionFilter !== 'all' ? dashboardTdsDeductionFilter : '',
+      search: searchText,
     })
       .then((data) => { if (!cancelled) dispatch(setTrackedDashboard(data)) })
       // Show the latest upload's issues rather than numbers of other filters.
@@ -96,7 +108,7 @@ export default function Dashboard() {
   }, [
     dispatch, selectedCompanyCode, financialYear, trackingRunId, dashboardDateFromFilter, dashboardDateToFilter,
     dashboardMonthFilter, dashboardVendorCodeFilter, dashboardVendorNameFilter, dashboardSectionFilter,
-    dashboardIssueTypeFilter, dashboardTdsDeductionFilter,
+    dashboardIssueTypeFilter, dashboardTdsDeductionFilter, searchText,
   ])
   const trackedScope = useSelector(selectTrackedScope)
   useEffect(() => {
@@ -119,6 +131,7 @@ export default function Dashboard() {
       vendor_code: dashboardVendorCodeFilter !== 'all' ? dashboardVendorCodeFilter : '',
       vendor_name: dashboardVendorNameFilter !== 'all' ? dashboardVendorNameFilter : '',
       section: dashboardSectionFilter !== 'all' ? dashboardSectionFilter : '',
+      search: searchText,
     })
       .then((data) => { if (!cancelled) setLedgerCounts(data) })
       // Keep the latest upload's numbers as the fallback.
@@ -126,7 +139,7 @@ export default function Dashboard() {
     return () => { cancelled = true }
   }, [
     selectedCompanyCode, financialYear, trackingRunId, dashboardDateFromFilter, dashboardDateToFilter,
-    dashboardMonthFilter, dashboardVendorCodeFilter, dashboardVendorNameFilter, dashboardSectionFilter,
+    dashboardMonthFilter, dashboardVendorCodeFilter, dashboardVendorNameFilter, dashboardSectionFilter, searchText,
   ])
   const transactionsValue = ledgerCounts
     ? {
@@ -147,6 +160,7 @@ export default function Dashboard() {
     || dashboardSectionFilter !== 'all'
     || dashboardIssueTypeFilter !== 'all'
     || dashboardTdsDeductionFilter !== 'all'
+    || Boolean(searchText)
   )
   // Opens the Issues tab on the clicked item, carrying the Dashboard's own
   // filters so the rows there are the ones this Dashboard view counted.
@@ -160,7 +174,8 @@ export default function Dashboard() {
     Object.entries({
       section: dashboardSectionFilter,
       vendor: dashboardVendorNameFilter,
-      search: dashboardVendorCodeFilter,
+      // The Issues page has one search box: a chosen vendor code, else the typed search.
+      search: dashboardVendorCodeFilter !== 'all' ? dashboardVendorCodeFilter : searchText,
       type: dashboardIssueTypeFilter,
       month: dashboardMonthFilter,
       dateFrom: dashboardDateFromFilter,
@@ -333,6 +348,14 @@ export default function Dashboard() {
             <SlidersHorizontal size={14} />Dashboard Filters
           </div>
           {hasDashboardFilters && <span className="dashboard-filter-state">Filtered view</span>}
+          <SearchInput
+            wrapperClassName="dashboard-search"
+            value={searchDraft}
+            onChange={setSearchDraft}
+            onKeyDown={(event) => { if (event.key === 'Enter') dispatch(setDashboardSearchFilter(searchDraft)) }}
+            placeholder="Search doc no, vendor code / name, PAN, section, issue type…"
+            aria-label="Search the Dashboard"
+          />
         </div>
         <div className="filter-bar-controls dashboard-filter-controls">
           <label className="dashboard-filter-control">

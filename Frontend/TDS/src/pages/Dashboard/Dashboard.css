@@ -299,3 +299,10 @@
   .dashboard-chart-modal-overlay { padding: 10px; }
   .dashboard-chart-modal-body { min-height: 360px; padding: 12px; }
 }
+
+/* Search box at the right end of the filter bar's title row. */
+.filter-bar-top .search-input.dashboard-search {
+  margin-left: auto;
+  flex: 1 1 300px;
+  max-width: 440px;
+}
