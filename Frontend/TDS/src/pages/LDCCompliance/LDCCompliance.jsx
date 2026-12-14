@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import usePersistedState from '@/hooks/usePersistedState'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useSelector } from 'react-redux'
 import { Link } from 'react-router-dom'
@@ -362,11 +363,12 @@ export default function LDCCompliance() {
   const selectedCompanyCode = useSelector((state) => state.app.selectedCompanyCode)
   const [rows, setRows] = useState(() => ldcPageCache.rows ?? [])
   const [fileName, setFileName] = useState(() => ldcPageCache.fileName)
-  const [search, setSearch] = useState(() => ldcPageCache.search)
-  const [supplierFilter, setSupplierFilter] = useState(() => ldcPageCache.supplierFilter)
-  const [vendorCodeFilter, setVendorCodeFilter] = useState(() => ldcPageCache.vendorCodeFilter)
-  const [panFilter, setPanFilter] = useState(() => ldcPageCache.panFilter)
-  const [quickFilter, setQuickFilter] = useState(() => ldcPageCache.quickFilter)
+  // Filters are also kept for this browser tab, so a refresh keeps them.
+  const [search, setSearch] = usePersistedState('ldc.search', () => ldcPageCache.search)
+  const [supplierFilter, setSupplierFilter] = usePersistedState('ldc.supplier', () => ldcPageCache.supplierFilter)
+  const [vendorCodeFilter, setVendorCodeFilter] = usePersistedState('ldc.vendor-code', () => ldcPageCache.vendorCodeFilter)
+  const [panFilter, setPanFilter] = usePersistedState('ldc.pan', () => ldcPageCache.panFilter)
+  const [quickFilter, setQuickFilter] = usePersistedState('ldc.quick-filter', () => ldcPageCache.quickFilter)
   const [uploadResult, setUploadResult] = useState(() => ldcPageCache.uploadResult)
   const [uploadIssues, setUploadIssues] = useState(() => ldcPageCache.uploadIssues ?? [])
   const [isLoadingCertificates, setIsLoadingCertificates] = useState(() => !(ldcPageCache.rows ?? []).some((row) => !row.isIssueRow))

@@ -7,13 +7,14 @@ import LinkedCorrectionDocs from '@/components/Common/LinkedCorrectionDocs'
 import SearchInput from '@/components/Common/SearchInput'
 import Pagination from '@/components/Common/Pagination'
 import usePager from '@/hooks/usePager'
+import usePersistedState from '@/hooks/usePersistedState'
 import issuesService from '@/services/issuesService'
 import { createCsv } from '@/utils/csvExport'
 import { formatCurrency, formatDate } from '@/utils/utils'
 import './IssueHistory.css'
 
 const PAGE_SIZE = 1000
-const PAGE_SIZE_OPTIONS = [50, 100, 250, 500, 1000]
+const PAGE_SIZE_OPTIONS = [50, 100, 250, 500, 1000, 2000, 5000]
 // Card downloads read every page of the card's issues, this many at a time.
 const EXPORT_PAGE_SIZE = 5000
 
@@ -282,14 +283,18 @@ const NO_BAR_FILTERS = {}
 // barFilters: optional filter bar from TDS Analysis (vendor, section, doc_type, ...); applied to cards and list.
 // seenInRun: only issues that run raised (a large SAP pull's "This Upload").
 export default function IssueHistory({ mode = 'both', initialStatus = 'resolved', refreshKey = null, showCards = false, barFilters = NO_BAR_FILTERS, seenInRun = null } = {}) {
-  const [cardView, setCardView] = useState('all')
-  const [issueTab, setIssueTab] = useState('')
+  // Filters are kept for this browser tab (refresh / coming back), per list.
+  const stateName = `issue-history-${mode}`
+  const [cardView, setCardView] = usePersistedState(`${stateName}.card`, 'all', (v) => Boolean(CARD_FILTERS[v]))
+  const [issueTab, setIssueTab] = usePersistedState(`${stateName}.tab`, '', (v) => typeof v === 'string')
   const [summary, setSummary] = useState(null)
-  const [status, setStatus] = useState(mode === 'both' ? initialStatus : mode)
-  const [latestRunOnly, setLatestRunOnly] = useState(false)
-  const [searchInput, setSearchInput] = useState('')
-  const [search, setSearch] = useState('')
-  const [resolutionType, setResolutionType] = useState('')
+  const [status, setStatus] = usePersistedState(`${stateName}.status`, mode === 'both' ? initialStatus : mode,
+    (v) => (mode === 'both' ? typeof v === 'string' : v === mode))
+  const [latestRunOnly, setLatestRunOnly] = usePersistedState(`${stateName}.latest-run`, false, (v) => typeof v === 'boolean')
+  const [searchInput, setSearchInput] = usePersistedState(`${stateName}.search`, '', (v) => typeof v === 'string')
+  // Starts from the saved box text, so the first load already uses it.
+  const [search, setSearch] = useState(() => searchInput.trim())
+  const [resolutionType, setResolutionType] = usePersistedState(`${stateName}.resolution`, '', (v) => typeof v === 'string')
   const [result, setResult] = useState({ items: [], total: 0, counts: { open: 0, resolved: 0 } })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')

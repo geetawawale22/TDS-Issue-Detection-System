@@ -6,6 +6,7 @@ import { AlertTriangle, Download, FileSpreadsheet, GitBranch, ListTree, RotateCc
 import Issues, { issueMatchesFilters, issueRowsMatchingIssues, validationRowsMatchingFilters } from '@/pages/Issues/Issues'
 import DataTable from '@/components/Common/DataTable'
 import usePager from '@/hooks/usePager'
+import usePersistedState, { readPersisted, writePersisted } from '@/hooks/usePersistedState'
 import SearchInput from '@/components/Common/SearchInput'
 import MultiSelectFilter from '@/components/Common/MultiSelectFilter'
 import IssueHistory from '@/pages/CorrectionCenter/IssueHistory'
@@ -27,10 +28,14 @@ import '@/components/Common/Common.css'
 import './TDSCaseBuilder.css'
 
 const CASE_BUILDER_VIEW_STORAGE_KEY = 'tds_case_builder_view'
+// The Dashboard link (?severity=…) whose filters were last applied here. A
+// refresh keeps the same URL; this stops it overwriting filters changed since.
+// Cleared when the page is left, so following the link again re-applies it.
+const APPLIED_LINK_KEY = 'case-builder.applied-link'
 const DEFAULT_CASE_BUILDER_VIEW = { activeTab: 'ledger', quickFilter: 'ledger-all' }
 const STORED_PAGE_SIZE = 100
-// Rows-per-page choices for the saved ledger (the server allows up to 500).
-const STORED_PAGE_SIZES = [25, 50, 100, 200, 500]
+// Rows-per-page choices for the saved ledger (the server allows up to 5,000).
+const STORED_PAGE_SIZES = [25, 50, 100, 200, 500, 1000, 2000, 5000]
 const STORED_STATUS_BY_FILTER = { 'ledger-balanced': 'balanced', 'ledger-open': 'open', 'ledger-issue': 'issue' }
 // Group statuses as shown. CLEARING_ONLY: only the clearing entry's own lines
 // are known (they always net to zero); the documents it settles are not in the data.
@@ -224,8 +229,8 @@ export default function TDSCaseBuilder() {
   const savedView = useMemo(readSavedCaseBuilderView, [])
   const [activeTab, setActiveTab] = useState(savedView.activeTab)
   const [quickFilter, setQuickFilter] = useState(savedView.quickFilter)
-  const [caseSearch, setCaseSearch] = useState('')
-  const [docTypeFilter, setDocTypeFilter] = useState('all')
+  const [caseSearch, setCaseSearch] = usePersistedState('case-builder.search', '')
+  const [docTypeFilter, setDocTypeFilter] = usePersistedState('case-builder.doc-type', 'all')
   const [expandedLedgerKey, setExpandedLedgerKey] = useState(null)
   const [glModal, setGlModal] = useState(null)
   const uploadMeta = useSelector((state) => state.issues.uploadMeta)
@@ -421,7 +426,11 @@ export default function TDSCaseBuilder() {
   // exactly those filters (a chart click adds tab=open-issues: Open Issues · All
   // Runs instead). A plain /issues keeps whatever is already selected.
   useEffect(() => {
-    if (!searchParams.toString()) return
+    const link = searchParams.toString()
+    if (!link) return
+    // Already applied in this tab (a refresh): keep the filters as they are now.
+    if (readPersisted(APPLIED_LINK_KEY) === link) return
+    writePersisted(APPLIED_LINK_KEY, link)
     dispatch(resetFilters())
     setDocTypeFilter('all')
     const severity = searchParams.get('severity')
@@ -440,6 +449,7 @@ export default function TDSCaseBuilder() {
     if (searchParams.get('tab') === 'open-issues') applyQuickFilter('open-issues', 'open-issues')
     else applyQuickFilter('issues', 'issues-all')
   }, [dispatch, searchParams])
+  useEffect(() => () => writePersisted(APPLIED_LINK_KEY, undefined), [])
 
   useEffect(() => {
     if (typeof window === 'undefined') return

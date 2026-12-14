@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import usePersistedState from '@/hooks/usePersistedState'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import DateInput from '@/components/Common/DateInput'
 import { useDispatch, useSelector } from 'react-redux'
@@ -247,7 +248,9 @@ export default function CorrectionCenter() {
   const dispatch = useDispatch()
   const groups = useSelector(selectCorrectionGroups)
   const [expandedId, setExpandedId] = useState(null)
-  const [filters, setFilters] = useState(EMPTY_FILTERS)
+  // Kept for this browser tab, so a refresh or coming back keeps them.
+  const [filters, setFilters] = usePersistedState('correction-center.filters', EMPTY_FILTERS,
+    (saved) => saved && typeof saved === 'object' && Object.keys(EMPTY_FILTERS).every((key) => typeof saved[key] === 'string'))
   const [loadError, setLoadError] = useState('')
   const [dialog, setDialog] = useState(null)
   const [busy, setBusy] = useState(false)

@@ -317,7 +317,7 @@ def _searched_lines(db: Session, filters: _Filters, companies: list[str] | None,
 def ledger_groups(
     status: str = "all",
     page: int = Query(1, ge=1),
-    page_size: int = Query(100, ge=1, le=500),
+    page_size: int = Query(100, ge=1, le=5000),
     filters: _Filters = Depends(),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

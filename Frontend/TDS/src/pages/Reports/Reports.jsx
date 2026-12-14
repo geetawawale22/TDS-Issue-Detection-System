@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import usePersistedState from '@/hooks/usePersistedState'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useSelector } from 'react-redux'
 import {
@@ -85,8 +86,12 @@ function dateSpan(min, max) {
   return min === max ? formatDate(min) : `${formatDate(min)} to ${formatDate(max)}`
 }
 
+// A saved filter set is used only if it has every field, as text or a list.
+const validSavedFilters = (saved) => Boolean(saved) && typeof saved === 'object'
+  && Object.keys(EMPTY_FILTERS).every((key) => typeof saved[key] === 'string' || Array.isArray(saved[key]))
+
 export default function Reports() {
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = usePersistedState('reports.search', '')
   const [openReportId, setOpenReportId] = useState(null)
   // { reportId, format } while the export period dialog is open.
   const [exportRequest, setExportRequest] = useState(null)
@@ -102,13 +107,20 @@ export default function Reports() {
   // The Company filter starts from the company picked in the header and
   // follows it when the header changes; any mix of companies can be picked here.
   const headerCompanies = selectedCompanyCode ? [selectedCompanyCode] : 'all'
-  const [filters, setFilters] = useState(() => ({ ...EMPTY_FILTERS, companyCodes: headerCompanies }))
+  // Kept for this browser tab, so a refresh or coming back keeps them.
+  const [filters, setFilters] = usePersistedState('reports.filters', () => ({ ...EMPTY_FILTERS, companyCodes: headerCompanies }), validSavedFilters)
+  // Only a change in the header resets the companies: opening the page must
+  // not overwrite companies restored above.
+  const headerCompanyRef = useRef(selectedCompanyCode)
   useEffect(() => {
+    if (headerCompanyRef.current === selectedCompanyCode) return
+    headerCompanyRef.current = selectedCompanyCode
     setFilters((prev) => ({ ...prev, companyCodes: selectedCompanyCode ? [selectedCompanyCode] : 'all' }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCompanyCode])
 
   // Search box: what is typed shows at once; the reports reload once typing pauses.
-  const [searchDraft, setSearchDraft] = useState('')
+  const [searchDraft, setSearchDraft] = useState(() => filters.search)
   useEffect(() => { setSearchDraft(filters.search) }, [filters.search])
   useEffect(() => {
     if (searchDraft === filters.search) return undefined
@@ -165,7 +177,7 @@ export default function Reports() {
   )), [vendorOptions])
   const sectionSelectOptions = useMemo(() => sectionOptions.map((section) => [section, section]), [sectionOptions])
   // Date range and Month are one filter: only one of them applies at a time.
-  const [periodMode, setPeriodMode] = useState(() => (filters.month ? 'month' : 'date'))
+  const [periodMode, setPeriodMode] = usePersistedState('reports.period-mode', () => (filters.month ? 'month' : 'date'), (v) => v === 'month' || v === 'date')
   const changePeriodMode = (mode) => {
     setPeriodMode(mode)
     // Drop the other mode's values so they don't keep filtering out of sight.

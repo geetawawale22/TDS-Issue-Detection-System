@@ -4,12 +4,13 @@ import usePager from '@/hooks/usePager'
 import Pagination, { PageButtons } from './Pagination'
 import './Common.css'
 
-const STANDARD_PAGE_SIZES = [10, 25, 50, 100, 200, 500, 1000]
+// Up to 5,000 rows a page (the most any API serves in one page).
+export const STANDARD_PAGE_SIZES = [10, 25, 50, 100, 200, 500, 1000, 2000, 5000]
 
-/** Rows-per-page choices around a table's default size. */
+/** Rows-per-page choices: from a tenth of the table's default size up to 5,000. */
 export function pageSizeChoices(defaultSize) {
-  const near = STANDARD_PAGE_SIZES.filter((size) => size >= defaultSize / 10 && size <= Math.max(defaultSize * 5, 100))
-  return [...new Set([...near, defaultSize])].sort((a, b) => a - b)
+  const choices = STANDARD_PAGE_SIZES.filter((size) => size >= Math.min(10, defaultSize) && size >= defaultSize / 10)
+  return [...new Set([...choices, defaultSize])].sort((a, b) => a - b)
 }
 
 // What the rows are, cheaply: count plus the first and last row. The saved

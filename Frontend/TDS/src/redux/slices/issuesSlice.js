@@ -156,6 +156,32 @@ function readLastLdcUtilization() {
 }
 
 const lastUpload = readLastUpload()
+
+// Filter bars of TDS Analysis and the Dashboard, kept for this browser tab so a
+// refresh keeps them (store.js saves them on change). "tds." prefix: cleared
+// on sign-out (utils/clearUserData.js).
+export const SAVED_FILTERS_KEY = 'tds.state.issue-filters'
+export const FILTER_FIELDS = [
+  'searchQuery', 'vendorFilter', 'sectionFilter', 'severityFilter', 'statusFilter',
+  'issueTypeFilter', 'profitCenterFilter', 'issueDateFromFilter', 'issueDateToFilter',
+  'dashboardDateFromFilter', 'dashboardDateToFilter', 'dashboardMonthFilter',
+  'dashboardVendorCodeFilter', 'dashboardVendorNameFilter', 'dashboardSectionFilter',
+  'dashboardIssueTypeFilter', 'dashboardTdsDeductionFilter', 'dashboardSearchFilter',
+]
+
+function readSavedFilters() {
+  if (typeof window === 'undefined') return {}
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(SAVED_FILTERS_KEY) || 'null')
+    if (!saved || typeof saved !== 'object') return {}
+    // Only known fields, each a string or a list (multi-select) as the bars set them.
+    return Object.fromEntries(FILTER_FIELDS
+      .filter((field) => typeof saved[field] === 'string' || Array.isArray(saved[field]))
+      .map((field) => [field, saved[field]]))
+  } catch {
+    return {}
+  }
+}
 const initialState = {
   searchQuery:     '',
   vendorFilter:    'all',
@@ -176,6 +202,8 @@ const initialState = {
   dashboardTdsDeductionFilter: 'all',
   // Free text from the Dashboard search box: doc no, vendor code / name, PAN, section, issue type.
   dashboardSearchFilter: '',
+  // Filters picked earlier in this browser tab replace the defaults above.
+  ...readSavedFilters(),
   // Saved issues of every run (tracked_issues) as the Dashboard shows them:
   // { cells, topVendors } added up on the server under the Dashboard filters.
   // null until loaded; the Dashboard then falls back to the latest upload's issues.

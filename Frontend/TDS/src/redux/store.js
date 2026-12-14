@@ -1,7 +1,7 @@
 import { configureStore } from '@reduxjs/toolkit'
 import authReducer from './slices/authSlice'
 import appReducer, { setDataSourceLabel, setFinancialYear, setLastSyncTime, setSyncStatus } from './slices/appSlice'
-import issuesReducer, { readCachedLastUpload, restoreLastUpload } from './slices/issuesSlice'
+import issuesReducer, { FILTER_FIELDS, SAVED_FILTERS_KEY, readCachedLastUpload, restoreLastUpload } from './slices/issuesSlice'
 import { dominantFinancialYear } from '@/utils/utils'
 
 export const store = configureStore({
@@ -18,6 +18,20 @@ export const store = configureStore({
     immutableCheck: false,
     serializableCheck: false,
   }),
+})
+
+// Keep the TDS Analysis / Dashboard filters for this tab (read back in issuesSlice).
+let savedFilterValues = null
+store.subscribe(() => {
+  const issues = store.getState().issues
+  const values = FILTER_FIELDS.map((field) => issues[field])
+  if (savedFilterValues && values.every((value, i) => value === savedFilterValues[i])) return
+  savedFilterValues = values
+  try {
+    sessionStorage.setItem(SAVED_FILTERS_KEY, JSON.stringify(Object.fromEntries(FILTER_FIELDS.map((field, i) => [field, values[i]]))))
+  } catch {
+    // Storage blocked: filters just aren't kept across a refresh.
+  }
 })
 
 // Uploads too large for localStorage are kept in IndexedDB, which can only be

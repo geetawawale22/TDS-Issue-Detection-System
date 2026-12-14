@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import usePersistedState from '@/hooks/usePersistedState'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useSelector } from 'react-redux'
 import { AlertOctagon, Gauge, ShieldCheck, Download, BadgePercent, ChevronDown, ChevronRight, Maximize2, X } from 'lucide-react'
@@ -84,7 +85,7 @@ function certificateValidity(validFromValue, validToValue) {
 }
 
 export default function ThresholdMonitoring() {
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = usePersistedState('threshold.search', '')
   const [ldcCertificates, setLdcCertificates] = useState([])
   const [expandedLdcKey, setExpandedLdcKey] = useState(null)
   const [expandedChart, setExpandedChart] = useState(null) // 'limitVsUsed' | 'trend' | null

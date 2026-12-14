@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import DataTable from '@/components/Common/DataTable'
 import usePager from '@/hooks/usePager'
+import usePersistedState, { readPersisted, writePersisted } from '@/hooks/usePersistedState'
 import StatusBadge, { severityToTone, issueStatusToTone } from '@/components/Common/StatusBadge'
 import IssueDrawer from '@/components/Common/IssueDrawer'
 import LinkedCorrectionDocs from '@/components/Common/LinkedCorrectionDocs'
@@ -370,7 +371,7 @@ function uniqueIssueTypes(rowIssues) {
 // Table page size; a large SAP pull's table is paged by the server at this size.
 const TABLE_PAGE_SIZE = 1000
 // Rows-per-page choices (the server allows up to 5,000).
-const ISSUES_PAGE_SIZES = [100, 250, 500, 1000, 2000]
+const ISSUES_PAGE_SIZES = [100, 250, 500, 1000, 2000, 5000]
 
 /**
  * A large SAP pull's saved row (backend/api/upload_rows.py: the validation row
@@ -512,14 +513,24 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
   const serverMode = serverRunId != null && !reviewOnly
   const dispatch = useDispatch()
   const [searchParams] = useSearchParams()
-  const [validationView, setValidationView] = useState('all')
+  // Card and category tab are kept for this browser tab (refresh / coming back).
+  const stateName = reviewOnly ? 'issues-review' : 'issues'
+  const [validationView, setValidationView] = usePersistedState(`${stateName}.view`, 'all', (v) => typeof v === 'string')
   // Business category tab under the cards (same categories as Reports →
   // TDS Category Report); narrows the table within the selected card.
   // null = no tab; picking another card clears it.
-  const [categoryTab, setCategoryTab] = useState(null)
-  useEffect(() => { setCategoryTab(null) }, [validationView])
+  const [categoryTab, setCategoryTab] = usePersistedState(`${stateName}.category-tab`, null, (v) => v === null || typeof v === 'string')
+  // Only a real change of card clears the tab, not opening the page (which
+  // would wipe the tab restored above).
+  const shownViewRef = useRef(validationView)
+  useEffect(() => {
+    if (shownViewRef.current === validationView) return
+    shownViewRef.current = validationView
+    setCategoryTab(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [validationView])
   const [reviewValidationRow, setReviewValidationRow] = useState(null)
-  const [docTypeFilter, setDocTypeFilter] = useState('all')
+  const [docTypeFilter, setDocTypeFilter] = usePersistedState(`${stateName}.doc-type`, 'all')
   const [matchIssue, setMatchIssue] = useState(null)
   const [matchMethod, setMatchMethod] = useState('DIFFERENCE_ONLY')
   const [matchRemarks, setMatchRemarks] = useState('')
@@ -546,9 +557,25 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
   // TDSCaseBuilder applies URL filters itself; here only the inner tab follows
   // the link. searchParams stays a dependency so the tab also resets when the
   // URL changes without `view` (e.g. the shared filter reset clears it).
+  // A link's view applies once on arrival, not again on a refresh (same URL)
+  // or on opening the page without one, so the restored card stays.
+  const appliedLinkKey = `${stateName}.applied-view-link`
+  const lastLinkRef = useRef(null)
   useEffect(() => {
+    const link = searchParams.toString()
+    const previous = lastLinkRef.current
+    lastLinkRef.current = link
+    if (!link) {
+      // The URL lost its filters (the shared filter reset): back to all rows.
+      if (previous) setValidationView('all')
+      return
+    }
+    if (readPersisted(appliedLinkKey) === link) return
+    writePersisted(appliedLinkKey, link)
     setValidationView(LINKABLE_VIEWS.includes(initialView) ? initialView : 'all')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialView, searchParams])
+  useEffect(() => () => writePersisted(appliedLinkKey, undefined), [appliedLinkKey])
 
   const filterValues = useMemo(() => ({
     searchQuery, vendorFilter, sectionFilter, docTypeFilter: activeDocTypeFilter,

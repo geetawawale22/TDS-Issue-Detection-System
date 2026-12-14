@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import usePersistedState from '@/hooks/usePersistedState'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import { shallowEqual, useSelector } from 'react-redux'
 import toast from 'react-hot-toast'
@@ -109,8 +110,8 @@ export default function PanVerification() {
 
   const [apiConfigured, setApiConfigured] = useState(null)
   const [statusByPan, setStatusByPan] = useState({})
-  const [quickFilter, setQuickFilter] = useState('all')
-  const [search, setSearch] = useState('')
+  const [quickFilter, setQuickFilter] = usePersistedState('pan-verification.quick-filter', 'all', (saved) => Boolean(QUICK_FILTERS[saved]))
+  const [search, setSearch] = usePersistedState('pan-verification.search', '')
   const [isVerifyingAll, setIsVerifyingAll] = useState(false)
   const [busyPan, setBusyPan] = useState(null)
 
