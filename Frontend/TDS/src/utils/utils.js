@@ -21,29 +21,14 @@ export function formatCurrency(amount) {
  * Indian FY runs April–March (mirrors backend/rules/tds_rule_engine.py's
  * _get_financial_year) — e.g. any date from 1-Apr-2025 to 31-Mar-2026 is
  * "FY 2025-26". Returns null for an unparseable date so callers can decide
- * how to treat it (the Financial Year filter never excludes a row it can't
- * classify).
+ * how to treat it (a row without a posting date is in no FY: only "All
+ * years" shows it, as on the server).
  */
 export function getFinancialYear(dateInput) {
   const d = dateInput instanceof Date ? dateInput : new Date(dateInput)
   if (Number.isNaN(d.getTime())) return null
   const year = d.getMonth() >= 3 /* April = index 3 */ ? d.getFullYear() : d.getFullYear() - 1
   return `FY ${year}-${String(year + 1).slice(-2)}`
-}
-
-// The financial year most of the given rows fall in (by posting date), or
-// null when no row has a usable date. Used to follow the FY of an upload.
-export function dominantFinancialYear(rows = []) {
-  const counts = new Map()
-  rows.forEach((row) => {
-    const fy = getFinancialYear(row.postingDate || row.date)
-    if (fy) counts.set(fy, (counts.get(fy) || 0) + 1)
-  })
-  let best = null
-  counts.forEach((count, fy) => {
-    if (!best || count > counts.get(best)) best = fy
-  })
-  return best
 }
 
 function parseDateInput(dateInput) {

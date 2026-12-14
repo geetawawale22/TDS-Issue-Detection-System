@@ -1,6 +1,5 @@
 import { createSlice } from '@reduxjs/toolkit'
 import { readStoredSession } from '@/services/sessionStorage'
-import { dominantFinancialYear } from '@/utils/utils'
 
 // Company code the user was last working in, kept in sessionStorage so a
 // page refresh doesn't reset it mid-session. Only meaningful once we know
@@ -25,6 +24,15 @@ const financialYearLabel = (year) => `FY ${year}-${String(year + 1).slice(-2)}`
 export const FINANCIAL_YEAR_OPTIONS = Array.from({ length: 4 }, (_, index) =>
   financialYearLabel(currentFinancialYearStart - 2 + index),
 )
+// "All years": no FY filter (blank, which every page and API already reads as
+// "not limited"). Lets two years be compared, and shows an issue and a
+// correction posted in a later year together.
+export const ALL_FINANCIAL_YEARS = ''
+
+/** The header's FY as shown to people ("All years" for no FY filter). */
+export function financialYearText(financialYear) {
+  return financialYear || 'All years'
+}
 
 function readLastUploadMeta() {
   if (typeof window === 'undefined') return null
@@ -46,11 +54,11 @@ const initialSelectedCode =
 
 const storedFinancialYear = typeof window !== 'undefined' ? sessionStorage.getItem(FINANCIAL_YEAR_KEY) : null
 // Any "FY 2026-27" style value is accepted, since an upload can switch to an
-// FY outside FINANCIAL_YEAR_OPTIONS. With nothing chosen this session, follow
-// the saved upload's FY so its rows aren't hidden.
-const initialFinancialYear = /^FY \d{4}-\d{2}$/.test(storedFinancialYear || '')
+// FY outside FINANCIAL_YEAR_OPTIONS. With nothing chosen this session, all
+// years are shown, so no saved data is hidden.
+const initialFinancialYear = storedFinancialYear === ALL_FINANCIAL_YEARS || /^FY \d{4}-\d{2}$/.test(storedFinancialYear || '')
   ? storedFinancialYear
-  : dominantFinancialYear(lastUploadMeta?.validationRows || []) || financialYearLabel(currentFinancialYearStart)
+  : ALL_FINANCIAL_YEARS
 
 // Start collapsed on phone-sized viewports so the off-canvas sidebar
 // (see AppLayout.css's <=768px rule) doesn't cover the page on first load.

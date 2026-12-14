@@ -1859,6 +1859,40 @@ def build_transactions(records: list[dict[str, Any]], uses_descriptive_section: 
     return transactions
 
 
+def drop_repeated_lines(transactions: list[Any]) -> tuple[list[Any], int]:
+    """One transaction per SAP line: (transactions, repeated lines dropped).
+
+    The SAP data API can send the same line twice (same company, fiscal year,
+    document, line item and withholding type/code; only e.g. the assignment
+    number differs). The saved ledger keeps such a line once, the last copy
+    (services/ledger_store.save_run_lines), so the analysis does the same:
+    otherwise a repeated line is counted, and its issues raised, twice, and
+    its amounts add up twice in the threshold checks. A row without a
+    document number or line item can't be told apart from its neighbours and
+    is always kept.
+    """
+    position: dict[tuple[str, ...], int] = {}
+    unique: list[Any] = []
+    repeated = 0
+    for txn in transactions:
+        doc_no = (txn.doc_number or "").strip()
+        line_item = str(txn.line_item_number or "").strip()
+        if not doc_no or not line_item:
+            unique.append(txn)
+            continue
+        key = (
+            (txn.company_code or "").strip(), fiscal_year_for(txn), doc_no, line_item,
+            (txn.withholding_tax_type or "").strip().upper(), (txn.withholding_tax_code or "").strip().upper(),
+        )
+        if key in position:
+            unique[position[key]] = txn  # the last copy, in the first copy's place
+            repeated += 1
+            continue
+        position[key] = len(unique)
+        unique.append(txn)
+    return unique, repeated
+
+
 def missing_deduction_inputs(transactions) -> list[Any]:
     """The rows check_missing_deduction looks at (correction lines are judged with their original)."""
     issue_eligible_transactions = [
@@ -1915,7 +1949,7 @@ def run_analysis(
         frame, company_code=company_code, current_user=current_user, db=db,
     )
     descriptive = batch.descriptive if batch is not None and batch.descriptive is not None else uses_descriptive_sections(records)
-    transactions = build_transactions(records, descriptive)
+    transactions, repeated_lines = drop_repeated_lines(build_transactions(records, descriptive))
     del records
 
     if not transactions:
@@ -2133,6 +2167,8 @@ def run_analysis(
     stats = {
         "rowsRead": rows_read,
         "unusedWithholdingRows": unused_withholding_rows,
+        # SAP lines sent more than once, analysed and counted once (drop_repeated_lines).
+        "repeatedLines": repeated_lines,
         "transactionsBuilt": len(validation_rows),
         "rowsSkipped": skipped_validation_rows,
         "passedRows": passed_rows,

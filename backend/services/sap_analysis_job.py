@@ -859,6 +859,7 @@ def _pull_gl_stats(paths, job, user, db, descriptive: bool) -> dict[tuple, dict]
         _has_zero_base_amount,
         _is_skipped_non_tds_document_without_tds_amounts,
         build_transactions,
+        drop_repeated_lines,
         missing_deduction_inputs,
     )
     from rules.tds_rule_engine import missing_deduction_gl_stats
@@ -875,6 +876,8 @@ def _pull_gl_stats(paths, job, user, db, descriptive: bool) -> dict[tuple, dict]
                 transactions.append(txn)
                 seq_of[id(txn)] = record[_ROW_SEQ]
         del records
+        # Each SAP line once, as the batch analysis sees it (batches share no document).
+        transactions, _ = drop_repeated_lines(transactions)
         _apply_ldc_master_to_transactions(transactions, db)
         _apply_pan_verification_to_transactions(transactions, db)
         eligible = {
@@ -952,6 +955,8 @@ class _Totals:
             **(self.first or {}),
             "serverOnly": True,
             "financialYear": max(self.financial_years, key=self.financial_years.get, default=None),
+            # Every FY the pull covers: the app shows "All years" when it is more than one.
+            "financialYears": sorted(self.financial_years),
             "issues": [],
             "stats": dict(self.stats),
             "vendors": sorted(self.vendors),

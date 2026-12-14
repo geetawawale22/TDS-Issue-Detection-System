@@ -5,7 +5,7 @@ import Sidebar from '@/components/Sidebar/Sidebar'
 import Navbar from '@/components/Navbar/Navbar'
 import PageLoader, { GlobalPageLoader } from '@/components/Common/PageLoader'
 import {
-  toggleSidebar, setSidebarCollapsed, setDataSourceLabel, setLastSyncTime, setSyncStatus, setFinancialYear,
+  toggleSidebar, setSidebarCollapsed, setDataSourceLabel, setLastSyncTime, setSyncStatus,
 } from '@/redux/slices/appSlice'
 import { clearUpload, uploadSucceeded } from '@/redux/slices/issuesSlice'
 import { cachedUploadRestored, store } from '@/redux/store'
@@ -82,10 +82,7 @@ export default function AppLayout() {
         dispatch(uploadSucceeded(analysis))
         dispatch(setDataSourceLabel(analysis.fileName || 'SAP data'))
         dispatch(setSyncStatus('synced'))
-        // With no FY picked in this session, show the analysis's FY so its rows aren't hidden.
-        if (analysis.financialYear && !sessionStorage.getItem('tds_selected_financial_year')) {
-          dispatch(setFinancialYear(analysis.financialYear))
-        }
+        // No FY switch: with none picked this session the header shows all years.
       })
       .catch(() => { /* backend unreachable: keep what this browser has */ })
     return () => { cancelled = true }

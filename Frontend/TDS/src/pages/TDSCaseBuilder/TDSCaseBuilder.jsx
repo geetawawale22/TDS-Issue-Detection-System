@@ -250,14 +250,6 @@ export default function TDSCaseBuilder() {
   const selectedCompanyCode = useSelector((state) => state.app.selectedCompanyCode)
   const financialYear = useSelector((state) => state.app.financialYear)
   const [openSummary, setOpenSummary] = useState(null)
-  useEffect(() => {
-    let cancelled = false
-    // Same company / FY as the rest of the page (and the Document / GL Ledger).
-    issuesService.getTrackedIssueSummary({ companyCode: selectedCompanyCode || '', financialYear: financialYear || '' })
-      .then((data) => { if (!cancelled) setOpenSummary(data) })
-      .catch(() => { if (!cancelled) setOpenSummary(null) })
-    return () => { cancelled = true }
-  }, [trackingRunId, selectedCompanyCode, financialYear])
   // ── Document / GL Ledger: always every saved line across runs. A clearing
   // only makes sense against earlier days, so one file alone is never shown. ──
   const [storedOptions, setStoredOptions] = useState(null)
@@ -337,6 +329,22 @@ export default function TDSCaseBuilder() {
     date_to: storedFilters.date_to,
     bar_search: storedFilters.search || undefined,
   }), [storedFilters])
+  // Both issue tab counts, from the saved issues (each issue once) under the same
+  // company / FY and filter bar as the Open Issues list: every open issue, and
+  // the open issues the latest analysis raised.
+  const openIssueBarFilterKey = JSON.stringify(openIssueBarFilters)
+  useEffect(() => {
+    let cancelled = false
+    issuesService.getTrackedIssueSummary({
+      companyCode: selectedCompanyCode || '',
+      financialYear: financialYear || '',
+      barFilters: JSON.parse(openIssueBarFilterKey),
+      seenInRun: trackingRunId,
+    })
+      .then((data) => { if (!cancelled) setOpenSummary(data) })
+      .catch(() => { if (!cancelled) setOpenSummary(null) })
+    return () => { cancelled = true }
+  }, [trackingRunId, selectedCompanyCode, financialYear, openIssueBarFilterKey])
 
   // Counts follow the shared filter bar, using the Issues page's own
   // predicates so tab/card numbers match the cards inside the Issues tab.
@@ -376,6 +384,9 @@ export default function TDSCaseBuilder() {
       ? Number(uploadSummary?.issueRows || 0)
       : issueRowsMatchingIssues(filteredValidationRows, filteredIssues).length
   ), [serverOnly, uploadSummary, filteredValidationRows, filteredIssues])
+  // "Issues · Latest Analysis": open issues of the latest analysis, each once (the
+  // way Open Issues counts). Issue rows only when its issues were not saved.
+  const latestIssueCount = openSummary?.openSeenInRun ?? issueRowCount
   const issueTypeOptions = useMemo(
     // Saved issues (all runs) give the options too: a large pull has no rows in the browser.
     () => issueTypeFilterOptionsFor([
@@ -505,9 +516,9 @@ export default function TDSCaseBuilder() {
     { label: 'Open Items', value: storedCounts.open ?? 0, icon: AlertTriangle, tone: 'warning', tab: 'ledger', filter: 'ledger-open', description: 'No clearing document found yet' },
     { label: 'Issue Groups', value: storedCounts.issue ?? 0, icon: ShieldAlert, tone: 'danger', tab: 'ledger', filter: 'ledger-issue', description: 'Groups with an open issue' },
     openSummary
-      ? { label: 'Open Issues', value: openSummary.open, icon: ShieldAlert, tone: 'danger', tab: 'open-issues', filter: 'open-issues', description: `All runs · ${issueRowCount.toLocaleString()} in the latest analysis` }
+      ? { label: 'Open Issues', value: openSummary.open, icon: ShieldAlert, tone: 'danger', tab: 'open-issues', filter: 'open-issues', description: `All runs · ${latestIssueCount.toLocaleString()} from the latest analysis` }
       : { label: 'Issues', value: issueRowCount, icon: ShieldAlert, tone: 'danger', tab: 'issues', filter: 'issues-all', description: 'Rows failing TDS rules' },
-  ], [storedCounts, issueRowCount, openSummary, balancedNote])
+  ], [storedCounts, issueRowCount, latestIssueCount, openSummary, balancedNote])
   const canExpand = activeTab === 'ledger'
 
   const glTableRows = storedGl
@@ -821,7 +832,7 @@ export default function TDSCaseBuilder() {
           Document Ledger ({ledgerGroupCount.toLocaleString()})
         </button>
         <button type="button" className={`case-tab ${activeTab === 'issues' ? 'active' : ''}`} onClick={() => applyQuickFilter('issues', 'issues-all')}>
-          Issues · Latest Analysis ({issueRowCount.toLocaleString()})
+          Issues · Latest Analysis ({latestIssueCount.toLocaleString()})
         </button>
         <button type="button" className={`case-tab ${activeTab === 'open-issues' ? 'active' : ''}`} onClick={() => applyQuickFilter('open-issues', 'open-issues')}>
           Open Issues · All Runs ({(openSummary?.open ?? 0).toLocaleString()})

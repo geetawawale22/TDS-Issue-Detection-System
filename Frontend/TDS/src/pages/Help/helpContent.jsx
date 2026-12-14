@@ -61,7 +61,7 @@ export const HELP_SECTIONS = [
           <strong>Company</strong>: the company code every page shows. With access to more than one code you can pick
           one or <em>All</em>. You only ever see the company codes you have access to.
         </li>
-        <li><strong>FY</strong>: the financial year (April to March) every page shows.</li>
+        <li><strong>FY</strong>: the financial year (April to March) every page shows, by posting date. <em>All years</em> shows every year together, e.g. to compare two years, or to see an issue and a correction posted in a later year side by side.</li>
         <li><strong>Last analysed</strong>: when data was last analysed in this browser.</li>
         <li><strong>Bell</strong>: your notifications (see <a href="#notifications">Notifications</a>).</li>
         <li><strong>Your initials</strong>: My Profile (name, email, company codes), Change password and Logout.</li>
@@ -78,7 +78,7 @@ export const HELP_SECTIONS = [
         <p>A summary of TDS compliance for the selected company and FY, covering every saved run (each issue counted once).</p>
         <h3>What you see</h3>
         <ul>
-          <li><strong>Cards</strong>: Transactions, Issues Found, High and Medium Severity, Resolved and Pending. Click a card to open TDS Analysis showing exactly those rows.</li>
+          <li><strong>Cards</strong>: Transactions, Issues Found (every saved issue, all runs: Open Issues + Resolved Issues), High and Medium Severity, Resolved Issues and Open Issues. Click a card to open TDS Analysis showing exactly those rows; Issues Found is a total only and does not open anything.</li>
           <li><strong>TDS Deducted / TDS Not Deducted</strong>: click one to narrow the whole Dashboard to those rows; click again to undo.</li>
           <li><strong>Charts</strong>: Issues by Type, Section-wise Compliance Health, Monthly Trend and Top Vendors. Click a bar or month to open those issues; use the expand icon for a larger view.</li>
         </ul>
@@ -318,10 +318,18 @@ export const HELP_SECTIONS = [
     body: () => (
       <div className="help-faq">
         <h3>Why are there fewer transactions than SAP rows?</h3>
-        <p>SAP sends one row per withholding-tax type on a line item. The app joins those rows back into one transaction, so the count drops.</p>
+        <p>
+          SAP sends one row per withholding-tax type on a line item. The app joins those rows back into one transaction, so the count drops.
+          A line SAP sends twice (same document, line item and withholding tax) is also counted and checked once.
+        </p>
 
         <h3>Why don’t the Dashboard and “Issues · Latest Analysis” show the same numbers?</h3>
-        <p>The Dashboard counts every saved run, each issue once. “Issues · Latest Analysis” shows only the latest analysed data.</p>
+        <p>
+          Every page counts each issue once and each SAP line once. The Dashboard and “Open Issues · All Runs” cover every saved run;
+          “Issues · Latest Analysis” only the issues the latest analysis raised that are still open. So Open Issues · All Runs is the
+          latest analysis plus open issues from earlier runs, and the Dashboard’s Issues Found is Open Issues plus Resolved Issues.
+          The cards inside “Issues · Latest Analysis” count transactions (lines), and a line can have more than one issue.
+        </p>
 
         <h3>I corrected an entry in SAP, but the issue is still open.</h3>
         <p>

@@ -274,6 +274,12 @@ export default function SapDataApiPanel() {
   const [result, setResult] = useState(null)
   const [lastQuery, setLastQuery] = useState(null)
   const [processed, setProcessed] = useState(null)
+  const doneCounts = useMemo(() => {
+    const stats = processed?.kind === 'analyse' ? processed.stats : {}
+    const issues = Number(stats.issuesFound || 0)
+    const open = Number(stats.openIssues ?? issues)
+    return { issues, open, corrected: Math.max(0, issues - open), repeated: Number(stats.repeatedLines || 0) }
+  }, [processed])
   const [error, setError] = useState('')
   // Background analysis (utils/sapAnalysisJob): followed across pages and refreshes.
   const [job, setJob] = useState(null)
@@ -770,7 +776,11 @@ export default function SapDataApiPanel() {
             <div>
               <strong>Analysis done · {Number(processed.stats.transactionsBuilt || 0).toLocaleString('en-IN')} transactions</strong>
               <span>
-                {Number(processed.stats.issuesFound || 0).toLocaleString('en-IN')} issues · {Number(processed.stats.passedRows || 0).toLocaleString('en-IN')} passed.
+                {/* Each SAP line and each issue once, as Open Issues and the Dashboard count them. */}
+                {doneCounts.issues.toLocaleString('en-IN')} issues ({doneCounts.open.toLocaleString('en-IN')} open
+                {' · '}{doneCounts.corrected.toLocaleString('en-IN')} already corrected)
+                {' · '}{Number(processed.stats.passedRows || 0).toLocaleString('en-IN')} passed.
+                {doneCounts.repeated > 0 && ` ${doneCounts.repeated.toLocaleString('en-IN')} SAP lines came more than once and were counted once.`}
                 {processed.serverOnly
                   ? ' Saved on the server (too many rows to keep in the browser): Open Issues, Document Ledger, GL Ledger and the Dashboard show it.'
                   : ' All pages now show this data.'}

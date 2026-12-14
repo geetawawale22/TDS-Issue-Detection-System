@@ -274,8 +274,13 @@ def tracked_issue_summary(
     bar: _BarFilters = Depends(),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    seen_in_run: int | None = None,
 ) -> dict[str, Any]:
-    """Issue book across every run: each issue once, however many files raised it."""
+    """Issue book across every run: each issue once, however many files raised it.
+
+    With ``seen_in_run``, ``openSeenInRun`` is how many of the open issues that
+    run raised (new or again): the "Issues · Latest Analysis" tab count.
+    """
     base = bar.apply(_in_selection(_scoped(db.query(TrackedIssue), current_user, db), company_code, financial_year))
     codes = _codes_in_view(current_user, db, company_code)
     latest = _latest_run(db, codes)
@@ -285,14 +290,18 @@ def tracked_issue_summary(
     open_impact = 0.0
     severity_counts: dict[str | None, int] = defaultdict(int)
     by_category: dict[str | None, int] = defaultdict(int)
+    open_seen = 0
     new_in_run = case((TrackedIssue.first_seen_run_id == (latest.id if latest else -1), 1), else_=0)
-    for status, severity, category, count, impact, partly_count, deducted_count, new_count in base.with_entities(
+    # Raised (new or again) by that run: "Issues · Latest Analysis" counts its open ones.
+    seen_in = case((TrackedIssue.last_seen_run_id == (seen_in_run if seen_in_run is not None else -1), 1), else_=0)
+    for status, severity, category, count, impact, partly_count, deducted_count, new_count, seen_count in base.with_entities(
         TrackedIssue.status, TrackedIssue.severity, TrackedIssue.report_category,
         func.count(TrackedIssue.id),
         func.sum(case((is_open, func.coalesce(TrackedIssue.tax_impact, 0)), else_=0)),
         func.sum(case((TrackedIssue.remaining_shortfall.isnot(None), 1), else_=0)),
         func.sum(case((_tds_deducted(), 1), else_=0)),
         func.sum(new_in_run),
+        func.sum(seen_in),
     ).group_by(TrackedIssue.status, TrackedIssue.severity, TrackedIssue.report_category):
         if status == "resolved":
             resolved += count
@@ -303,6 +312,7 @@ def tracked_issue_summary(
         partly += int(partly_count or 0)
         deducted += int(deducted_count or 0)
         new_in_latest += int(new_count or 0)
+        open_seen += int(seen_count or 0)
         severity_counts[severity] += count
         by_category[category] += count
     by_tab = {tab: sum(by_category.get(category, 0) for category in categories) for tab, categories in ISSUE_TABS.items()}
@@ -317,6 +327,7 @@ def tracked_issue_summary(
         "openMedium": severity_counts.get("medium", 0),
         "openLow": severity_counts.get("low", 0),
         "openNewInLatestRun": new_in_latest,
+        "openSeenInRun": open_seen if seen_in_run is not None else None,
         "resolved": resolved,
         "openByIssueTab": by_tab,
         "latestRun": _visible_run_dict(latest, current_user, codes) if latest else None,

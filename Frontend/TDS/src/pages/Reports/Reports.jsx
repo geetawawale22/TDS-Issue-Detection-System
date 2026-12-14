@@ -277,7 +277,7 @@ export default function Reports() {
     setExportRequest(null)
   }
 
-  const scopeText = `${Array.isArray(filters.companyCodes) ? `Company ${filters.companyCodes.join(', ')}` : 'All companies'}${financialYear ? ` · ${financialYear}` : ''}`
+  const scopeText = `${Array.isArray(filters.companyCodes) ? `Company ${filters.companyCodes.join(', ')}` : 'All companies'} · ${financialYear || 'All years'}`
 
   return (
     <div>

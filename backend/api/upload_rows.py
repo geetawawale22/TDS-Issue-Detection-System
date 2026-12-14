@@ -90,7 +90,8 @@ class _Filters:
         if self.company_code:
             conditions.append(UploadRow.company_code == self.company_code)
         if self.fy_range:
-            conditions.append(or_(UploadRow.posting_date.is_(None), UploadRow.posting_date.between(*self.fy_range)))
+            # A row without a posting date belongs to no year, as for saved issues and ledger lines.
+            conditions.append(UploadRow.posting_date.between(*self.fy_range))
         if self.date_from:
             conditions.append(UploadRow.posting_date >= self.date_from)
         if self.date_to:

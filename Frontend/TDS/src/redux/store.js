@@ -1,8 +1,7 @@
 import { configureStore } from '@reduxjs/toolkit'
 import authReducer from './slices/authSlice'
-import appReducer, { setDataSourceLabel, setFinancialYear, setLastSyncTime, setSyncStatus } from './slices/appSlice'
+import appReducer, { setDataSourceLabel, setLastSyncTime, setSyncStatus } from './slices/appSlice'
 import issuesReducer, { FILTER_FIELDS, SAVED_FILTERS_KEY, readCachedLastUpload, restoreLastUpload } from './slices/issuesSlice'
-import { dominantFinancialYear } from '@/utils/utils'
 
 export const store = configureStore({
   reducer: {
@@ -45,11 +44,6 @@ export const cachedUploadRestored = typeof window !== 'undefined' && !store.getS
     store.dispatch(setDataSourceLabel(cached.uploadMeta?.fileName || 'SAP data'))
     store.dispatch(setLastSyncTime('Earlier'))
     store.dispatch(setSyncStatus('synced'))
-    // Same as a small saved upload: with no FY picked this session, follow
-    // the upload's FY so its rows aren't hidden.
-    if (!sessionStorage.getItem('tds_selected_financial_year')) {
-      const financialYear = dominantFinancialYear(cached.uploadMeta?.validationRows || [])
-      if (financialYear) store.dispatch(setFinancialYear(financialYear))
-    }
+    // No FY switch: with none picked this session the header shows all years.
   })
   : Promise.resolve()

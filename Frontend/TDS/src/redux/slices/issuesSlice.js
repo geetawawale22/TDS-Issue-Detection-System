@@ -429,14 +429,10 @@ function scopeRowsToCompanyAndFY(rows, state) {
     : rows
   return companyRows.filter((row) => {
     if (!financialYear) return true
+    // By posting date, as the server filters saved issues, lines and rows:
+    // a row without one is in no FY (only "All years" shows it).
     const rowDate = row.date || row.postingDate
-    if (!rowDate && !row.financialYear) return true
-    const rowFinancialYear = rowDate
-      ? getFinancialYear(rowDate)
-      : row.financialYear
-        ? String(row.financialYear).startsWith('FY ') ? String(row.financialYear) : `FY ${row.financialYear}`
-        : null
-    return rowFinancialYear === financialYear
+    return Boolean(rowDate) && getFinancialYear(rowDate) === financialYear
   })
 }
 

@@ -15,6 +15,7 @@ import SectionComplianceChart from '@/components/Charts/SectionComplianceChart'
 import MonthlyTrendChart from '@/components/Charts/MonthlyTrendChart'
 import TopVendorsChart from '@/components/Charts/TopVendorsChart'
 import issuesService from '@/services/issuesService'
+import { financialYearText } from '@/redux/slices/appSlice'
 import ledgerService from '@/services/ledgerService'
 import {
   resetDashboardFilters, selectDashboardSections, selectDashboardVendorCodeOptions,
@@ -205,7 +206,7 @@ export default function Dashboard() {
     },
     monthlyTrend: {
       title: 'Monthly Trend',
-      subtitle: isLive ? 'Issues by posting month (Apr → Mar), total or by section' : 'Issues found vs. resolved',
+      subtitle: isLive ? 'Issues by posting month, total or by section' : 'Issues found vs. resolved',
       render: (props = {}) => <MonthlyTrendChart {...props} onMonthClick={(row) => navigateToIssues({ tab: OPEN_ISSUES_TAB, month: row.monthKey, ...(row.section ? { section: row.section } : {}) })} />,
     },
     topVendors: {
@@ -250,11 +251,14 @@ export default function Dashboard() {
       target: { view: 'all' },
     },
     {
+      // Every saved issue, all runs: Open Issues + Resolved Issues. A total
+      // only, not clickable: those two cards open their issues.
       label: 'Issues Found',
+      note: usesTrackedIssues ? 'All runs · open + resolved' : null,
       value: Number(kpisLive.issuesFound).toLocaleString('en-IN'),
       icon: FileSearch,
       tone: 'warning',
-      target: {},
+      target: null,
     },
     {
       label: 'High Severity',
@@ -271,14 +275,14 @@ export default function Dashboard() {
       target: { severity: 'medium' },
     },
     {
-      label: 'Resolved',
+      label: 'Resolved Issues',
       value: Number(kpisLive.resolved).toLocaleString('en-IN'),
       icon: CheckCircle2,
       tone: 'success',
       target: { status: 'resolved' },
     },
     {
-      label: 'Pending',
+      label: 'Open Issues',
       value: Number(kpisLive.pending).toLocaleString('en-IN'),
       icon: Clock,
       tone: 'default',
@@ -331,7 +335,7 @@ export default function Dashboard() {
           </div>
           <div className="dashboard-banner-meta">
             {[
-              { icon: CalendarDays, label: 'Financial Year', value: financialYear },
+              { icon: CalendarDays, label: 'Financial Year', value: financialYearText(financialYear) },
               { icon: Clock,        label: 'Last Analysed',  value: lastSyncTime },
               { icon: Database,     label: 'Data Source',    value: dataSource.split('—')[0].trim() },
             ].map(({ icon: Icon, label, value }) => (
@@ -461,28 +465,29 @@ export default function Dashboard() {
       </div>
 
       <div className="kpi-grid">
-        {kpis.map((k) => (
-          <button
-            key={k.label}
-            className="kpi-card kpi-card-clickable"
-            type="button"
-            onClick={() => navigateToIssues(k.target)}
-            aria-label={`Open issues filtered by ${k.label}`}
-          >
-            <div className="kpi-icon-row">
-              <span className="kpi-label">{k.label}</span>
-              <div className={`kpi-icon-box ${k.tone}`}>
-                <k.icon size={14} />
+        {kpis.map((k) => {
+          // A card without a target (Issues Found) is a total only.
+          const Card = k.target ? 'button' : 'div'
+          const cardProps = k.target
+            ? { className: 'kpi-card kpi-card-clickable', type: 'button', onClick: () => navigateToIssues(k.target), 'aria-label': `Open issues filtered by ${k.label}` }
+            : { className: 'kpi-card kpi-card-static' }
+          return (
+            <Card key={k.label} {...cardProps}>
+              <div className="kpi-icon-row">
+                <span className="kpi-label">{k.label}</span>
+                <div className={`kpi-icon-box ${k.tone}`}>
+                  <k.icon size={14} />
+                </div>
               </div>
-            </div>
-            <span className="kpi-value">{k.value}</span>
-            {isLive && (
-              <span className="kpi-trend" style={{ color: 'var(--color-text-muted)' }}>
-                {k.note || (usesTrackedIssues ? 'All runs' : 'From SAP run')}
-              </span>
-            )}
-          </button>
-        ))}
+              <span className="kpi-value">{k.value}</span>
+              {isLive && (
+                <span className="kpi-trend" style={{ color: 'var(--color-text-muted)' }}>
+                  {k.note || (usesTrackedIssues ? 'All runs' : 'From SAP run')}
+                </span>
+              )}
+            </Card>
+          )
+        })}
       </div>
 
       <div className="dashboard-tds-grid">

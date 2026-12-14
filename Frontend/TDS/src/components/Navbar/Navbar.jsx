@@ -1,7 +1,7 @@
 import { CalendarDays, Building2, ShieldCheck, Menu } from 'lucide-react'
 import { useSelector, useDispatch } from 'react-redux'
 import { useAuth } from '@/context/AuthContext'
-import { setSelectedCompanyCode, setFinancialYear, toggleSidebar, FINANCIAL_YEAR_OPTIONS } from '@/redux/slices/appSlice'
+import { setSelectedCompanyCode, setFinancialYear, toggleSidebar, FINANCIAL_YEAR_OPTIONS, ALL_FINANCIAL_YEARS } from '@/redux/slices/appSlice'
 import { capitalize } from '@/utils/utils'
 import ProfileMenu from './ProfileMenu'
 import NotificationBell from './NotificationBell'
@@ -62,8 +62,9 @@ export default function Navbar() {
             onChange={(e) => dispatch(setFinancialYear(e.target.value))}
             className="navbar-meta-select"
           >
+            <option value={ALL_FINANCIAL_YEARS}>All years</option>
             {/* An uploaded file can be from an FY outside the default list. */}
-            {(FINANCIAL_YEAR_OPTIONS.includes(financialYear)
+            {(!financialYear || FINANCIAL_YEAR_OPTIONS.includes(financialYear)
               ? FINANCIAL_YEAR_OPTIONS
               : [...FINANCIAL_YEAR_OPTIONS, financialYear].sort()
             ).map((fy) => (
