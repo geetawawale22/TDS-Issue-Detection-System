@@ -5,9 +5,10 @@ import toast from 'react-hot-toast'
 import {
   Download, FileSearch, SlidersHorizontal, RotateCcw,
   Activity, AlertOctagon, AlertTriangle, CheckCircle2, CheckCheck, CircleSlash, X,
-  BadgeCheck, BadgeX, ChevronLeft, ChevronRight,
+  BadgeCheck, BadgeX,
 } from 'lucide-react'
 import DataTable from '@/components/Common/DataTable'
+import usePager from '@/hooks/usePager'
 import StatusBadge, { severityToTone, issueStatusToTone } from '@/components/Common/StatusBadge'
 import IssueDrawer from '@/components/Common/IssueDrawer'
 import LinkedCorrectionDocs from '@/components/Common/LinkedCorrectionDocs'
@@ -368,6 +369,8 @@ function uniqueIssueTypes(rowIssues) {
 
 // Table page size; a large SAP pull's table is paged by the server at this size.
 const TABLE_PAGE_SIZE = 1000
+// Rows-per-page choices (the server allows up to 5,000).
+const ISSUES_PAGE_SIZES = [100, 250, 500, 1000, 2000]
 
 /**
  * A large SAP pull's saved row (backend/api/upload_rows.py: the validation row
@@ -571,10 +574,14 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
   const serverParamsKey = JSON.stringify(serverParams)
   const [serverSummary, setServerSummary] = useState(null)
   const [serverPage, setServerPage] = useState({ items: [], total: 0, tabCounts: {}, hasReportCategories: false })
-  const [serverPageNo, setServerPageNo] = useState(1)
   const [serverLoading, setServerLoading] = useState(false)
   const [serverError, setServerError] = useState('')
-  useEffect(() => { setServerPageNo(1) }, [serverParamsKey, validationView, categoryTab])
+  // Page and rows per page of a large pull, kept across a refresh; new filters,
+  // run, company or FY (serverParamsKey) start again at page 1.
+  const tableStateKey = `issues-${validationView}-${categoryTab || 'all'}`
+  const serverPager = usePager(serverMode ? tableStateKey : null, { defaultPageSize: TABLE_PAGE_SIZE, resetKey: serverParamsKey })
+  const serverPageNo = serverPager.page
+  const serverPageSize = serverPager.pageSize
   useEffect(() => {
     if (!serverMode) return undefined
     let cancelled = false
@@ -588,12 +595,12 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
     let cancelled = false
     setServerLoading(true)
     setServerError('')
-    uploadRowsService.getPage(JSON.parse(serverParamsKey), { view: validationView, tab: categoryTab, page: serverPageNo, pageSize: TABLE_PAGE_SIZE })
+    uploadRowsService.getPage(JSON.parse(serverParamsKey), { view: validationView, tab: categoryTab, page: serverPageNo, pageSize: serverPageSize })
       .then((data) => { if (!cancelled) setServerPage(data) })
       .catch((err) => { if (!cancelled) setServerError(err.message || 'Could not load the latest analysis') })
       .finally(() => { if (!cancelled) setServerLoading(false) })
     return () => { cancelled = true }
-  }, [serverMode, serverParamsKey, validationView, categoryTab, serverPageNo])
+  }, [serverMode, serverParamsKey, validationView, categoryTab, serverPageNo, serverPageSize])
   // Issues on the rows shown, so Review opens the same drawer as for a small upload.
   const serverIssuesById = useMemo(() => new Map(
     serverPage.items.flatMap((row) => (row.issues || []).map((issue) => [issue.id, issue])),
@@ -1303,7 +1310,6 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
     return viewTableRows.filter((row) => issueTabOf(row) === categoryTab)
   }, [viewTableRows, categoryTab, hasReportCategories, serverMode, serverPage, validationView])
   const tableRowTotal = serverMode ? serverPage.total : validationTableRows.length
-  const serverPageCount = Math.max(1, Math.ceil((serverPage.total || 0) / TABLE_PAGE_SIZE))
 
   function handleResetFilters() {
     setActiveDocTypeFilter('all')
@@ -1628,6 +1634,16 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
           columns={transactionColumns}
           data={validationTableRows}
           pageSize={TABLE_PAGE_SIZE}
+          pageSizeOptions={ISSUES_PAGE_SIZES}
+          stateKey={tableStateKey}
+          server={serverMode ? {
+            total: serverPage.total || 0,
+            page: serverPageNo,
+            pageSize: serverPageSize,
+            onPageChange: serverPager.setPage,
+            onPageSizeChange: serverPager.setPageSize,
+            loading: serverLoading,
+          } : null}
           emptyState={
             <div className="empty-state">
               <div className="empty-state-icon"><FileSearch size={20} /></div>
@@ -1637,16 +1653,6 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
             </div>
           }
         />
-        {serverMode && serverPageCount > 1 && (
-          <div className="case-stored-pager">
-            <span>{`Rows ${((serverPageNo - 1) * TABLE_PAGE_SIZE + 1).toLocaleString()}–${Math.min(serverPageNo * TABLE_PAGE_SIZE, serverPage.total).toLocaleString()} of ${serverPage.total.toLocaleString()}`}</span>
-            <div>
-              <button className="table-page-btn" type="button" disabled={serverPageNo <= 1 || serverLoading} onClick={() => setServerPageNo((page) => page - 1)}><ChevronLeft size={13} /></button>
-              <span>Page {serverPageNo.toLocaleString()} of {serverPageCount.toLocaleString()}</span>
-              <button className="table-page-btn" type="button" disabled={serverPageNo >= serverPageCount || serverLoading} onClick={() => setServerPageNo((page) => page + 1)}><ChevronRight size={13} /></button>
-            </div>
-          </div>
-        )}
       </div>
 
       {reviewOverlays}

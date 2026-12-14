@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import reportsService, { reportParams } from '@/services/reportsService'
+import usePager from '@/hooks/usePager'
 import { createCsv, downloadWorkbook } from '@/utils/csvExport'
 import {
   CATEGORY_REPORT_COLUMNS, REPORT_CATEGORIES, buildCategoryReport, categoryReportSheets,
@@ -37,17 +38,22 @@ export function useServerData(load, params, reloadKey = null, enabled = true) {
 }
 
 /**
- * One page of a saved report for a DataTable with `server`. The page and sort
- * belong to the view (tab, filters, search): a new view starts on page 1, and
- * its totals are worked out once, not again for every page.
+ * One page of a saved report for a DataTable with `server`. The page belongs
+ * to the view (tab, filters, search) and sort: another view starts on page 1,
+ * and its totals are worked out once, not again for every page. Page and rows
+ * per page are kept across a refresh (hooks/usePager).
  */
-export function useReportRows(kind, params, view, pageSize) {
+export function useReportRows(kind, params, view, defaultPageSize) {
   const viewKey = JSON.stringify([kind, params, view])
-  const [paging, setPaging] = useState({ viewKey, page: 1, sortKey: null, sortDir: 'asc' })
-  const current = paging.viewKey === viewKey ? paging : { ...paging, viewKey, page: 1 }
+  const [sorting, setSorting] = useState({ sortKey: null, sortDir: 'asc' })
+  const { sortKey, sortDir } = sorting
+  const pager = usePager(`report-${kind}`, {
+    defaultPageSize,
+    resetKey: JSON.stringify([viewKey, sortKey, sortDir]),
+  })
+  const { page, pageSize } = pager
   const [state, setState] = useState({ viewKey: '', items: [], totals: {}, loading: true, error: '' })
   const totalsKeyRef = useRef('')
-  const { page, sortKey, sortDir } = current
   useEffect(() => {
     let cancelled = false
     const [, viewParams, viewFilters] = JSON.parse(viewKey)
@@ -73,10 +79,13 @@ export function useReportRows(kind, params, view, pageSize) {
     server: {
       total: state.totals.total || 0,
       page,
-      onPageChange: (next) => setPaging({ ...current, page: next }),
+      pageSize,
+      onPageChange: pager.setPage,
+      onPageSizeChange: pager.setPageSize,
+      loading: state.loading,
       sortKey,
       sortDir,
-      onSort: (key, dir) => setPaging({ ...current, page: 1, sortKey: key, sortDir: dir }),
+      onSort: (key, dir) => setSorting({ sortKey: key, sortDir: dir }),
     },
   }
 }

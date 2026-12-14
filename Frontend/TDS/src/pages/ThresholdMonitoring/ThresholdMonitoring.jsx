@@ -762,6 +762,7 @@ export default function ThresholdMonitoring() {
           columns={ldcColumns}
           data={ldcPanRows}
           pageSize={8}
+          stateKey="threshold-ldc-pan"
           expandedRowKey={expandedLdcKey}
           onRowClick={(row) => setExpandedLdcKey((key) => (key === row.id ? null : row.id))}
           renderExpandedRow={renderLdcPan}

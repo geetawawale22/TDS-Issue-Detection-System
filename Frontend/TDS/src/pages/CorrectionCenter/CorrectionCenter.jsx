@@ -418,6 +418,8 @@ export default function CorrectionCenter() {
           data={rows}
           onRowClick={(row) => setExpandedId((id) => (id === row.id ? null : row.id))}
           pageSize={12}
+          stateKey="correction-center"
+          resetKey={JSON.stringify(filters)}
           expandedRowKey={expandedId}
           renderExpandedRow={(row) => <GroupDetail group={row} onAction={(action, group) => setDialog({ action, group })} />}
           emptyState={groups.length > 0 ? (

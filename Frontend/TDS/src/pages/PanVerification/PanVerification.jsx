@@ -380,6 +380,7 @@ export default function PanVerification() {
           data={filteredRows}
           pageSize={100}
           stateKey="pan-verification"
+          resetKey={`${selectedCompanyCode}|${financialYear}|${quickFilter}|${search.trim().toLowerCase()}`}
           rowClassName={(row) => (FAILING_STATUSES.has(row.status) ? 'pan-row--failing' : undefined)}
           emptyState={
             <div className="data-table-empty">

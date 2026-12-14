@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
-import { NavLink } from 'react-router-dom'
+import { Link, NavLink } from 'react-router-dom'
 import {
   LayoutGrid, Gauge, GitPullRequestArrow,
   FileBarChart, Settings, ShieldCheck, ChevronsLeft,
@@ -45,8 +45,13 @@ export default function Sidebar() {
 
   return (
     <div className="sidebar">
-      {/* Logo */}
-      <div className={`sidebar-logo ${collapsed ? 'collapsed' : ''}`}>
+      {/* Logo — goes to the home page (Dashboard), like the breadcrumb's "Home" */}
+      <Link
+        to="/dashboard"
+        className={`sidebar-logo ${collapsed ? 'collapsed' : ''}`}
+        title="Go to Dashboard"
+        aria-label="TDS Intelligence — go to Dashboard"
+      >
         <div className="sidebar-logo-icon">
           <ShieldCheck size={16} strokeWidth={2.3} color="#fff" />
         </div>
@@ -56,7 +61,7 @@ export default function Sidebar() {
             <span className="sidebar-logo-sub">Compliance Platform</span>
           </div>
         )}
-      </div>
+      </Link>
 
       {/* Navigation */}
       <nav className="sidebar-nav">

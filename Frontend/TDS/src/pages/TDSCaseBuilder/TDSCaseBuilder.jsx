@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useDispatch, useSelector } from 'react-redux'
 import { Link, useSearchParams } from 'react-router-dom'
-import { AlertTriangle, ChevronLeft, ChevronRight, Download, FileSpreadsheet, GitBranch, ListTree, RotateCcw, ShieldAlert, SlidersHorizontal, X } from 'lucide-react'
+import { AlertTriangle, Download, FileSpreadsheet, GitBranch, ListTree, RotateCcw, ShieldAlert, SlidersHorizontal, X } from 'lucide-react'
 import Issues, { issueMatchesFilters, issueRowsMatchingIssues, validationRowsMatchingFilters } from '@/pages/Issues/Issues'
 import DataTable from '@/components/Common/DataTable'
+import usePager from '@/hooks/usePager'
 import SearchInput from '@/components/Common/SearchInput'
 import MultiSelectFilter from '@/components/Common/MultiSelectFilter'
 import IssueHistory from '@/pages/CorrectionCenter/IssueHistory'
@@ -28,6 +29,8 @@ import './TDSCaseBuilder.css'
 const CASE_BUILDER_VIEW_STORAGE_KEY = 'tds_case_builder_view'
 const DEFAULT_CASE_BUILDER_VIEW = { activeTab: 'ledger', quickFilter: 'ledger-all' }
 const STORED_PAGE_SIZE = 100
+// Rows-per-page choices for the saved ledger (the server allows up to 500).
+const STORED_PAGE_SIZES = [25, 50, 100, 200, 500]
 const STORED_STATUS_BY_FILTER = { 'ledger-balanced': 'balanced', 'ledger-open': 'open', 'ledger-issue': 'issue' }
 // Group statuses as shown. CLEARING_ONLY: only the clearing entry's own lines
 // are known (they always net to zero); the documents it settles are not in the data.
@@ -257,7 +260,6 @@ export default function TDSCaseBuilder() {
   const [storedGl, setStoredGl] = useState([])
   const [storedGlLoading, setStoredGlLoading] = useState(true)
   const [storedGlError, setStoredGlError] = useState('')
-  const [storedPage, setStoredPage] = useState(1)
   const [storedLoading, setStoredLoading] = useState(false)
   const [storedError, setStoredError] = useState('')
   const [glModalData, setGlModalData] = useState(null)
@@ -282,7 +284,10 @@ export default function TDSCaseBuilder() {
   }), [selectedCompanyCode, financialYear, vendorFilter, sectionFilter, docTypeFilter, profitCenterFilter, severityFilter, issueTypeFilter, statusFilter, issueDateFromFilter, issueDateToFilter, debouncedSearch])
   const storedStatus = STORED_STATUS_BY_FILTER[quickFilter] || 'all'
   const storedFilterKey = JSON.stringify([storedFilters, storedStatus])
-  useEffect(() => { setStoredPage(1) }, [storedFilterKey])
+  // Page and rows per page, kept across a refresh; other filters show page 1.
+  const storedPager = usePager('case-builder-ledger', { defaultPageSize: STORED_PAGE_SIZE, resetKey: storedFilterKey })
+  const storedPage = storedPager.page
+  const storedPageSize = storedPager.pageSize
   useEffect(() => {
     let cancelled = false
     ledgerService.getOptions({ companyCode: selectedCompanyCode || '', financialYear: financialYear || '' })
@@ -294,12 +299,12 @@ export default function TDSCaseBuilder() {
     let cancelled = false
     setStoredLoading(true)
     setStoredError('')
-    ledgerService.getGroups({ filters: storedFilters, status: storedStatus, page: storedPage, pageSize: STORED_PAGE_SIZE })
+    ledgerService.getGroups({ filters: storedFilters, status: storedStatus, page: storedPage, pageSize: storedPageSize })
       .then((data) => { if (!cancelled) setStoredGroups(data) })
       .catch((err) => { if (!cancelled) setStoredError(err.message || 'Could not load the saved ledger') })
       .finally(() => { if (!cancelled) setStoredLoading(false) })
     return () => { cancelled = true }
-  }, [storedFilters, storedStatus, storedPage, trackingRunId])
+  }, [storedFilters, storedStatus, storedPage, storedPageSize, trackingRunId])
   // Loaded on every tab (not only GL) so the GL Ledger tab label shows its count.
   useEffect(() => {
     let cancelled = false
@@ -933,6 +938,7 @@ export default function TDSCaseBuilder() {
             columns={glColumns}
             data={glTableRows}
             pageSize={200}
+            stateKey="case-builder-gl"
             renderPreHeaderCell={(col) => (
               col.key === 'baseAmount' || col.key === 'tdsAmount' ? (
                 <span className="font-mono case-strong" title={`Total ${col.header} across ${glTableRows.length.toLocaleString()} GL rows`}>
@@ -1033,25 +1039,23 @@ export default function TDSCaseBuilder() {
             columns={ledgerColumns}
             data={storedGroups.items}
             pageSize={STORED_PAGE_SIZE}
+            pageSizeOptions={STORED_PAGE_SIZES}
+            server={{
+              total: storedGroups.total || 0,
+              page: storedPage,
+              pageSize: storedPageSize,
+              onPageChange: storedPager.setPage,
+              onPageSizeChange: storedPager.setPageSize,
+              loading: storedLoading,
+            }}
+            pagerSummary={storedLoading ? 'Loading…' : storedGroups.total
+              ? `Showing ${((storedPage - 1) * storedPageSize + 1).toLocaleString('en-IN')}–${Math.min(storedPage * storedPageSize, storedGroups.total).toLocaleString('en-IN')} of ${storedGroups.total.toLocaleString('en-IN')} groups · all runs`
+              : undefined}
             expandedRowKey={canExpand ? expandedLedgerKey : null}
             onRowClick={canExpand ? (row) => setExpandedLedgerKey((key) => key === row.id ? null : row.id) : undefined}
             renderExpandedRow={canExpand ? renderLedgerLines : undefined}
             emptyState={<div className="data-table-empty">{storedLoading ? 'Loading…' : storedError || (storedOptions && !storedOptions.hasData ? 'No saved SAP lines yet for this company / FY. Analyse a file to start the saved ledger.' : 'No rows found for this view')}</div>}
           />
-          <div className="case-stored-pager">
-            <span>
-              {storedLoading ? 'Loading…' : `${storedGroups.total.toLocaleString()} groups · all runs`}
-            </span>
-            <div>
-              <button className="table-page-btn" type="button" disabled={storedPage <= 1 || storedLoading} onClick={() => setStoredPage((page) => page - 1)}>
-                <ChevronLeft size={13} />
-              </button>
-              <span>Page {storedPage} of {Math.max(1, Math.ceil(storedGroups.total / STORED_PAGE_SIZE)).toLocaleString()}</span>
-              <button className="table-page-btn" type="button" disabled={storedPage >= Math.ceil(storedGroups.total / STORED_PAGE_SIZE) || storedLoading} onClick={() => setStoredPage((page) => page + 1)}>
-                <ChevronRight size={13} />
-              </button>
-            </div>
-          </div>
           </div>
         </>
       )}

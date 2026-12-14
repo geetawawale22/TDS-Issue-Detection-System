@@ -623,17 +623,6 @@
   cursor: pointer;
 }
 
-.case-stored-pager {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 16px;
-  font-size: 12px;
-  color: var(--color-text-muted);
-}
-
-.case-stored-pager > div { display: flex; align-items: center; gap: 8px; }
-
 /* Second withholding tax row of the same SAP line: amount already on the row above. */
 .case-ledger-same-line {
   color: var(--color-text-muted);

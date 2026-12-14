@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react'
 import { useSelector } from 'react-redux'
 import toast from 'react-hot-toast'
-import { AlertOctagon, AlertTriangle, BadgeCheck, BadgeX, ChevronLeft, ChevronRight, Download, History, IndianRupee, ShieldAlert, Sparkles, Wrench } from 'lucide-react'
+import { AlertOctagon, AlertTriangle, BadgeCheck, BadgeX, Download, History, IndianRupee, ShieldAlert, Sparkles, Wrench } from 'lucide-react'
 import IssueDrawer from '@/components/Common/IssueDrawer'
 import LinkedCorrectionDocs from '@/components/Common/LinkedCorrectionDocs'
 import SearchInput from '@/components/Common/SearchInput'
+import Pagination from '@/components/Common/Pagination'
+import usePager from '@/hooks/usePager'
 import issuesService from '@/services/issuesService'
 import { createCsv } from '@/utils/csvExport'
 import { formatCurrency, formatDate } from '@/utils/utils'
 import './IssueHistory.css'
 
 const PAGE_SIZE = 1000
+const PAGE_SIZE_OPTIONS = [50, 100, 250, 500, 1000]
 // Card downloads read every page of the card's issues, this many at a time.
 const EXPORT_PAGE_SIZE = 5000
 
@@ -287,7 +290,6 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [resolutionType, setResolutionType] = useState('')
-  const [page, setPage] = useState(1)
   const [result, setResult] = useState({ items: [], total: 0, counts: { open: 0, resolved: 0 } })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -296,7 +298,15 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
   const companyCode = useSelector((state) => state.app.selectedCompanyCode) || ''
   const financialYear = useSelector((state) => state.app.financialYear) || ''
   const barFilterKey = JSON.stringify(barFilters)
-  useEffect(() => { setPage(1) }, [companyCode, financialYear, barFilterKey])
+  // Page and rows per page, kept across a refresh. The page belongs to the
+  // filters it was picked under: any other filter / search / company / FY
+  // shows page 1, so no effect has to reset it (one running on load would wipe
+  // the saved page).
+  const pager = usePager(`issue-history-${mode}`, {
+    defaultPageSize: PAGE_SIZE,
+    resetKey: JSON.stringify([status, search, resolutionType, latestRunOnly, seenInRun, cardView, issueTab, companyCode, financialYear, barFilterKey]),
+  })
+  const { page, pageSize, setPage } = pager
 
   useEffect(() => {
     if (!showCards) return undefined
@@ -311,7 +321,6 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
   useEffect(() => {
     const timer = setTimeout(() => {
       setSearch(searchInput.trim())
-      setPage(1)
     }, 300)
     return () => clearTimeout(timer)
   }, [searchInput])
@@ -329,7 +338,7 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
       ...CARD_FILTERS[cardView],
       issueTab: showCards ? issueTab : '',
       page,
-      pageSize: PAGE_SIZE,
+      pageSize,
       companyCode,
       financialYear,
       barFilters: JSON.parse(barFilterKey),
@@ -338,22 +347,19 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
       .catch((err) => { if (!cancelled) setError(err.message || 'Could not load issue history') })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [status, search, resolutionType, latestRunOnly, seenInRun, cardView, issueTab, showCards, page, refreshKey, companyCode, financialYear, barFilterKey])
+  }, [status, search, resolutionType, latestRunOnly, seenInRun, cardView, issueTab, showCards, page, pageSize, refreshKey, companyCode, financialYear, barFilterKey])
 
   function changeCardView(next) {
     setCardView(next)
     if (next === 'new_latest') setLatestRunOnly(false)
-    setPage(1)
   }
 
   function changeIssueTab(next) {
     setIssueTab(next)
-    setPage(1)
   }
 
   function changeStatus(next) {
     setStatus(next)
-    setPage(1)
   }
 
   // A card's download: every open issue behind its number (company / FY and the
@@ -397,7 +403,6 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
     }
   }
 
-  const totalPages = Math.max(1, Math.ceil((result.total || 0) / PAGE_SIZE))
   const isResolved = status === 'resolved'
 
   return (
@@ -446,13 +451,13 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
         />
         <select className="filter-select" value={latestRunOnly ? 'latest' : ''}
           title="Latest run: open issues first raised by it, or issues it resolved"
-          onChange={(event) => { setLatestRunOnly(event.target.value === 'latest'); setPage(1) }}>
+          onChange={(event) => setLatestRunOnly(event.target.value === 'latest')}>
           <option value="">All runs</option>
           <option value="latest">{isResolved ? 'Resolved in latest run' : 'New in latest run'}</option>
         </select>
         {isResolved && (
           <select className="filter-select" value={resolutionType}
-            onChange={(event) => { setResolutionType(event.target.value); setPage(1) }}>
+            onChange={(event) => setResolutionType(event.target.value)}>
             {RESOLUTION_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         )}
@@ -490,7 +495,7 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
           <tbody>
             {result.items.map((row, index) => (
               <tr key={row.id}>
-                <td className="issue-history-muted">{((page - 1) * PAGE_SIZE + index + 1).toLocaleString()}</td>
+                <td className="issue-history-muted">{((page - 1) * pageSize + index + 1).toLocaleString()}</td>
                 <td className="issue-history-vendor">{row.vendor}</td>
                 <td className="font-mono issue-history-small">{row.vendorId || '—'}</td>
                 <td className="font-mono issue-history-small">{row.vendorPan || '—'}</td>
@@ -538,18 +543,18 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
         {error && <div className="empty-state"><div className="empty-state-desc">{error}</div></div>}
       </div>
 
-      <div className="issue-history-pager">
-        <span>{loading ? 'Loading…' : `${(result.total || 0).toLocaleString()} issue${result.total === 1 ? '' : 's'}`}</span>
-        <div>
-          <button className="table-page-btn" type="button" disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)}>
-            <ChevronLeft size={13} />
-          </button>
-          <span style={{ margin: '0 8px' }}>Page {page} of {totalPages}</span>
-          <button className="table-page-btn" type="button" disabled={page >= totalPages || loading} onClick={() => setPage((p) => p + 1)}>
-            <ChevronRight size={13} />
-          </button>
-        </div>
-      </div>
+      <Pagination
+        className="issue-history-pager"
+        page={page}
+        pageSize={pageSize}
+        total={result.total || 0}
+        onPageChange={setPage}
+        onPageSizeChange={pager.setPageSize}
+        pageSizeOptions={PAGE_SIZE_OPTIONS}
+        disabled={loading}
+        hideWhenSingle={false}
+        summary={loading ? 'Loading…' : `${(result.total || 0).toLocaleString('en-IN')} issue${result.total === 1 ? '' : 's'}`}
+      />
 
       <IssueDrawer
         open={Boolean(reviewRow)}

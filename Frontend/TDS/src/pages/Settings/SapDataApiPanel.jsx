@@ -15,10 +15,24 @@ import {
 import { invalidateLdcPageCache } from '@/pages/LDCCompliance/LDCCompliance'
 import { downloadCsv } from '@/utils/csvExport'
 import DateInput from '@/components/Common/DateInput'
+import Pagination from '@/components/Common/Pagination'
 import './SapDataApiPanel.css'
 
 const OTHER_TABLE = '__other__'
 const PAGE_SIZES = [100, 500, 1000, 5000]
+// The preview on screen (its query, page and rows per page), kept for this
+// browser tab so a refresh or coming back to Settings shows the same rows.
+// "tds." prefix: cleared on sign-out (utils/clearUserData.js).
+const LAST_QUERY_KEY = 'tds.sap-api.last-query'
+
+function readLastQuery() {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(LAST_QUERY_KEY) || 'null')
+    return saved && typeof saved.table === 'string' && saved.table ? saved : null
+  } catch {
+    return null
+  }
+}
 
 // The SAP views Mahindra provides. Each filter lists candidate column names:
 // the first one present in data already fetched from that view is used, else
@@ -361,6 +375,11 @@ export default function SapDataApiPanel() {
       const data = await querySapTable(query)
       setResult(data)
       setLastQuery(query)
+      try {
+        window.sessionStorage.setItem(LAST_QUERY_KEY, JSON.stringify(query))
+      } catch {
+        // Storage blocked: the preview just isn't restored after a refresh.
+      }
       rememberFields(query.table, data.rows)
     } catch (err) {
       setResult(null)
@@ -465,6 +484,22 @@ export default function SapDataApiPanel() {
   }
 
   const goToPage = (pageNo) => fetchPage({ ...lastQuery, pageNo })
+  // Rows per page from the pager under the table: same filters, from page 1.
+  function changePreviewPageSize(size) {
+    setPageSize(size)
+    fetchPage({ ...lastQuery, pageNo: 1, pageSize: size })
+  }
+
+  // Show the preview that was on screen before a refresh / leaving Settings
+  // again: the same query, page and rows per page, read once more from SAP.
+  useEffect(() => {
+    const saved = readLastQuery()
+    if (!saved) return
+    setRowSearch(saved.search || '')
+    fetchPage(saved)
+    // Once, on opening the panel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const fileBase = result ? `${result.table}-page${result.pageNo}` : 'sap-data'
   const downloadRowsCsv = () => downloadCsv(
@@ -870,6 +905,18 @@ export default function SapDataApiPanel() {
                 </tbody>
               </table>
             </div>
+          )}
+          {result.rowCount > 0 && (
+            <Pagination
+              page={result.pageNo}
+              pageSize={result.pageSize}
+              total={total}
+              hasMore={Boolean(hasNextPage)}
+              onPageChange={goToPage}
+              onPageSizeChange={changePreviewPageSize}
+              pageSizeOptions={PAGE_SIZES}
+              disabled={Boolean(busy)}
+            />
           )}
         </section>
       )}

@@ -1,14 +1,37 @@
-import { Fragment, useState, useMemo, useEffect, useRef } from 'react'
-import { ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Fragment, useState, useMemo } from 'react'
+import { ChevronUp, ChevronDown } from 'lucide-react'
+import usePager from '@/hooks/usePager'
+import Pagination, { PageButtons } from './Pagination'
 import './Common.css'
 
-const pageByStateKey = {}
+const STANDARD_PAGE_SIZES = [10, 25, 50, 100, 200, 500, 1000]
+
+/** Rows-per-page choices around a table's default size. */
+export function pageSizeChoices(defaultSize) {
+  const near = STANDARD_PAGE_SIZES.filter((size) => size >= defaultSize / 10 && size <= Math.max(defaultSize * 5, 100))
+  return [...new Set([...near, defaultSize])].sort((a, b) => a - b)
+}
+
+// What the rows are, cheaply: count plus the first and last row. The saved
+// page belongs to this, so new rows (filters, a new run) start at page 1 while
+// a refresh that loads the same rows again goes back to the saved page.
+function signatureOf(rows) {
+  if (!rows?.length) return '0'
+  const sig = (row) => {
+    if (row == null) return ''
+    if (row.id != null) return `#${row.id}`
+    try { return JSON.stringify(row).slice(0, 200) } catch { return '?' }
+  }
+  return `${rows.length}|${sig(rows[0])}|${sig(rows[rows.length - 1])}`
+}
 
 export default function DataTable({
   columns,
   data,
   onRowClick,
-  pageSize = 10,
+  pageSize: defaultPageSize = 10,
+  // Rows-per-page choices; defaults to sizes around `pageSize`.
+  pageSizeOptions,
   emptyState = null,
   expandedRowKey,
   renderExpandedRow,
@@ -19,37 +42,42 @@ export default function DataTable({
   // of each other. Pass this only on the one table a page treats as its
   // primary list.
   showFloatingPager = false,
+  // Names the table so its page and rows per page are kept (sessionStorage)
+  // across a refresh or leaving the page and coming back.
   stateKey,
+  // What the rows depend on (filters etc.); a change goes back to page 1.
+  // Defaults to a signature of `data`.
+  resetKey,
   // Optional (row) => className, e.g. to highlight rows that need attention.
   rowClassName,
   // Rows paged by the server: `data` is the page on show and
-  // { total, page, onPageChange, sortKey, sortDir, onSort } come from the
-  // caller. Only columns with `sortable` can then be sorted.
+  // { total, page, onPageChange, pageSize?, onPageSizeChange?, loading? }
+  // come from the caller. With onSort (+ sortKey, sortDir) the server sorts
+  // and only columns with `sortable` can be sorted; without it the rows on
+  // the page are sorted here.
   server = null,
+  // Optional text in place of the pager's "Showing x–y of z".
+  pagerSummary,
 }) {
-  const didMountRef = useRef(false)
-  const [ownPage, setPageState] = useState(() => stateKey ? pageByStateKey[stateKey] ?? 1 : 1)
+  const dataSignature = useMemo(() => signatureOf(data), [data])
+  const pager = usePager(server ? null : stateKey, {
+    defaultPageSize,
+    resetKey: resetKey ?? dataSignature,
+  })
+  const serverSorts = Boolean(server?.onSort)
   const [ownSortKey, setSortKey] = useState(null)
   const [ownSortDir, setSortDir] = useState('asc')
-  const page = server ? server.page : ownPage
-  const sortKey = server ? server.sortKey : ownSortKey
-  const sortDir = server ? server.sortDir : ownSortDir
-  const canSort = (col) => Boolean(col.key) && (!server || Boolean(col.sortable))
-
-  function setPage(nextPage) {
-    if (server) {
-      server.onPageChange(typeof nextPage === 'function' ? nextPage(page) : nextPage)
-      return
-    }
-    setPageState((prev) => {
-      const value = typeof nextPage === 'function' ? nextPage(prev) : nextPage
-      if (stateKey) pageByStateKey[stateKey] = value
-      return value
-    })
-  }
+  const page = server ? server.page : pager.page
+  const pageSize = server ? (server.pageSize ?? defaultPageSize) : pager.pageSize
+  const sortKey = serverSorts ? server.sortKey : ownSortKey
+  const sortDir = serverSorts ? server.sortDir : ownSortDir
+  const canSort = (col) => Boolean(col.key) && (!serverSorts || Boolean(col.sortable))
+  const setPage = server ? server.onPageChange : pager.setPage
+  const setPageSize = server ? server.onPageSizeChange : pager.setPageSize
+  const sizeOptions = pageSizeOptions ?? pageSizeChoices(defaultPageSize)
 
   const sorted = useMemo(() => {
-    if (server || !sortKey) return data
+    if (serverSorts || !sortKey) return data
     const sortColumn = columns.find((col) => col.key === sortKey)
     const valueForSort = (row) => sortColumn?.sortValue ? sortColumn.sortValue(row) : row[sortKey]
     return [...data].sort((a, b) => {
@@ -60,22 +88,14 @@ export default function DataTable({
       const cmp = String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: 'base' })
       return sortDir === 'asc' ? cmp : -cmp
     })
-  }, [columns, data, sortKey, sortDir, server])
+  }, [columns, data, sortKey, sortDir, serverSorts])
 
   const totalRows = server ? server.total : sorted.length
   const totalPages = Math.max(1, Math.ceil(totalRows / pageSize))
-  const currentPage = Math.min(page, totalPages)
+  // A saved page past the end (fewer rows now) shows the last page.
+  const currentPage = Math.min(Math.max(1, page), totalPages)
 
-  // Reset to page 1 when the dataset / filters change
-  useEffect(() => {
-    if (!didMountRef.current) {
-      didMountRef.current = true
-      return
-    }
-    if (!server) setPage(1)
-  }, [data])
-
-  const pageData = server ? data : sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+  const pageData = server ? sorted : sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 
   // Columns sharing a `group` get one merged header cell above them (e.g.
   // "TDS Applicable" over Section / Rate / Amount). Off unless a column sets it.
@@ -92,57 +112,12 @@ export default function DataTable({
 
   function handleSort(key) {
     if (!key) return
-    if (server) {
+    if (serverSorts) {
       server.onSort(key, sortKey === key && sortDir === 'asc' ? 'desc' : 'asc')
       return
     }
     if (sortKey === key) setSortDir((d) => d === 'asc' ? 'desc' : 'asc')
     else { setSortKey(key); setSortDir('asc') }
-  }
-
-  function getPages() {
-    const pages = []
-    const delta = 1
-    for (let i = 1; i <= totalPages; i++) {
-      if (i === 1 || i === totalPages || (i >= currentPage - delta && i <= currentPage + delta)) {
-        pages.push(i)
-      } else if (pages[pages.length - 1] !== '...') {
-        pages.push('...')
-      }
-    }
-    return pages
-  }
-
-  // Page-number buttons only, reused by both the floating corner widget and
-  // the full bottom bar.
-  function renderPageButtons() {
-    return (
-      <>
-        <button
-          className="table-page-btn"
-          disabled={currentPage === 1}
-          onClick={() => setPage(currentPage - 1)}
-        >
-          <ChevronLeft size={13} />
-        </button>
-        {getPages().map((p, i) => (
-          p === '...'
-            ? <span key={`ellipsis-${i}`} className="table-page-btn" style={{ border: 'none', cursor: 'default' }}>…</span>
-            : <button
-                key={`page-${p}`}
-                className={`table-page-btn ${currentPage === p ? 'active' : ''}`}
-                onClick={() => setPage(p)}
-              >{p}</button>
-        ))}
-        <button
-          className="table-page-btn"
-          disabled={currentPage === totalPages}
-          onClick={() => setPage(currentPage + 1)}
-        >
-          <ChevronRight size={13} />
-        </button>
-      </>
-    )
   }
 
   return (
@@ -236,19 +211,21 @@ export default function DataTable({
       {showFloatingPager && totalPages > 1 && (
         <div className="table-pagination-float">
           <div className="table-pagination-float-inner">
-            {renderPageButtons()}
+            <PageButtons page={currentPage} totalPages={totalPages} onPageChange={setPage} disabled={server?.loading} />
           </div>
         </div>
       )}
 
-      {totalPages > 1 && (
-        <div className="table-pagination">
-          <span className="table-pagination-info">
-            {totalRows === 0 ? 'No results' : `Showing ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, totalRows)} of ${totalRows}`}
-          </span>
-          <div className="table-pagination-controls">{renderPageButtons()}</div>
-        </div>
-      )}
+      <Pagination
+        page={currentPage}
+        pageSize={pageSize}
+        total={totalRows}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        pageSizeOptions={setPageSize ? sizeOptions : null}
+        disabled={Boolean(server?.loading)}
+        summary={pagerSummary}
+      />
     </div>
   )
 }
