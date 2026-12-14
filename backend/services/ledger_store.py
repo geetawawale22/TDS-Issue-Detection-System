@@ -8,6 +8,8 @@ the same way the per-upload ledger groups them:
 
     clearing document -> reference document (REBZG) -> assignment -> document
 
+(the assignment only when it contains a digit; see ``grouping_assignment``)
+
 so an invoice posted one day and its payment / clearing on a later day end up
 in one group. Two ways a later file can close an earlier open line:
 
@@ -101,6 +103,18 @@ def section_label(legacy: Any, new: Any) -> str:
     return old_section or new_section or NO_SECTION
 
 
+def grouping_assignment(value: Any) -> str:
+    """The assignment number when it can anchor a ledger group, else ''.
+
+    SAP's Assignment field is free text. A document reference (PO, invoice or
+    payment number) has digits; plain words such as "Advance" or "Payment" do
+    not, and anchoring on them put unrelated lines of different vendors in one
+    group. Such lines fall back to their own document number.
+    """
+    text = str(value or "").strip()
+    return text if any(char.isdigit() for char in text) else ""
+
+
 def group_identity(line: dict[str, Any]) -> dict[str, Any]:
     """Group key and header for one saved line (mirrors the per-upload ledger)."""
     clearing = line.get("clearing_document") or line.get("inferred_clearing_document")
@@ -110,7 +124,7 @@ def group_identity(line: dict[str, Any]) -> dict[str, Any]:
     )
     fiscal_year = (clearing_year if clearing else None) or line.get("clearing_fiscal_year") or line.get("fiscal_year") or ""
     reference = line.get("reference_document")
-    assignment = line.get("assignment_number")
+    assignment = grouping_assignment(line.get("assignment_number"))
     anchor = clearing or reference or assignment or line["doc_no"]
     if clearing:
         group_type = "CLEARING"

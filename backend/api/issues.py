@@ -57,7 +57,7 @@ from rules.tds_rule_engine import (
 from services.tds_case_builder import build_tds_cases, classify_event
 from rules.doc_types import doc_type_event
 from services.issue_tracker import build_issue_key, fiscal_year_for, references_other_document, track_rule_run
-from services.ledger_store import save_run_lines
+from services.ledger_store import grouping_assignment, save_run_lines
 from services import notifications
 from services.report_category import apply_resolutions, build_advance_roles, issue_report_category, report_fields
 
@@ -925,10 +925,14 @@ def _build_case_ledger_from_transactions(transactions, issues: list[dict[str, An
         assignment_number = (txn.assignment_number or "").strip()
         doc_no = (txn.doc_number or "").strip()
 
+        # Only an assignment that looks like a document number anchors a group
+        # (same rule as the saved ledger); the full value is still shown.
+        group_assignment = grouping_assignment(assignment_number)
+
         open_item = not bool(clearing_doc)
-        fallback_group_type = "REFERENCE" if reference_doc else "ASSIGNMENT" if assignment_number else "DOCUMENT"
+        fallback_group_type = "REFERENCE" if reference_doc else "ASSIGNMENT" if group_assignment else "DOCUMENT"
         group_type = "CLEARING" if clearing_doc else f"OPEN_{fallback_group_type}"
-        anchor_doc = clearing_doc or reference_doc or assignment_number or doc_no or f"ROW-{row_number}"
+        anchor_doc = clearing_doc or reference_doc or group_assignment or doc_no or f"ROW-{row_number}"
         is_self_clearing_row = bool(clearing_doc and doc_no and clearing_doc == doc_no)
         key = (company_code, fiscal_year, anchor_doc)
         ledger = ledgers.setdefault(key, {
