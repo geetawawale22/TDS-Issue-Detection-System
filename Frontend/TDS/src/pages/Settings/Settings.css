@@ -41,18 +41,41 @@
   gap: 12px;
 }
 
-/* ── User rows ────────────────────────────────────────── */
-.settings-user-row {
+/* ── Users table ──────────────────────────────────────── */
+.settings-users-card { max-width: 1100px; }
+
+.settings-users-toolbar {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   padding: 10px 16px;
-  border-bottom: 1px solid var(--color-border-light);
-  transition: background 150ms;
+  border-bottom: 1px solid var(--color-border);
 }
+.settings-users-toolbar .search-input { flex: 0 1 300px; min-width: 180px; }
+.settings-users-toolbar .search-input > .filter-input { width: 100%; }
+.settings-users-status { width: 160px; }
 
-.settings-user-row:last-child { border-bottom: none; }
-.settings-user-row:hover { background: #FAFAFA; }
+/* Not sortable / not clickable: drop the shared table's pointer cursors. */
+.data-table.settings-users-table thead th,
+.data-table.settings-users-table thead th:hover {
+  cursor: default;
+  background: #FAFAFA;
+  color: var(--color-text-muted);
+}
+.data-table.settings-users-table tbody tr:hover { cursor: default; }
+.data-table.settings-users-table tbody td { padding: 10px 12px; white-space: nowrap; }
+.data-table.settings-users-table th:first-child,
+.data-table.settings-users-table td:first-child { padding-left: 16px; }
+.data-table.settings-users-table th:last-child,
+.data-table.settings-users-table td:last-child { padding-right: 16px; }
+
+.settings-user-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+}
 
 .settings-user-avatar {
   width: 32px;
@@ -68,10 +91,90 @@
   flex-shrink: 0;
 }
 
-.settings-user-info { flex: 1; min-width: 0; }
+.settings-user-info { min-width: 0; line-height: 1.35; }
 .settings-user-name { font-size: 12.5px; font-weight: 500; color: var(--color-text); }
 .settings-user-email { font-size: 11.5px; color: var(--color-text-muted); }
-.settings-user-role { font-size: 12px; color: var(--color-text-muted); width: 120px; flex-shrink: 0; }
+.data-table.settings-users-table td.settings-user-role { font-size: 12px; color: var(--color-text-muted); }
+
+.settings-user-all-codes {
+  display: inline-block;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-weight: 500;
+}
+
+.settings-users-actions-col { text-align: right; width: 1%; }
+.settings-user-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+/* Same width for "Activate" and "Deactivate" so the icon buttons line up. */
+.settings-user-toggle-btn { min-width: 86px; justify-content: center; }
+
+/* ── Users table: responsive ────────────────────────────
+   Container queries on the card, not viewport media queries: what matters is
+   the width the card actually gets beside the sidebar. On Windows laptops
+   with 125%/150% display scaling that is often only 850–1100px, and the
+   classic scrollbar takes another ~17px. */
+.settings-users-card { container-type: inline-size; }
+/* The user list is short: let it grow with the page instead of the shared
+   58vh inner scroll, which on a 768px-tall scaled Windows screen showed only
+   a handful of rows inside a second scrollbar. */
+.table-card.settings-users-card .data-table-wrapper { max-height: none; }
+.settings-user-role-inline { display: none; }
+
+/* Medium (typical scaled Windows laptop): fold Role under the email,
+   ellipsize long emails, make "Invite link" icon-only. */
+@container (max-width: 960px) {
+  .settings-users-role-col { display: none; }
+  .settings-user-role-inline {
+    display: block;
+    font-size: 11px;
+    color: var(--color-text-muted);
+  }
+  .settings-user-cell { min-width: 0; }
+  .settings-user-email {
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .settings-btn-label { display: none; }
+  .data-table.settings-users-table tbody td { padding: 10px 8px; }
+}
+
+/* Narrow (small or snapped windows): one card per user. */
+@container (max-width: 680px) {
+  .data-table.settings-users-table thead { display: none; }
+  .data-table.settings-users-table,
+  .data-table.settings-users-table tbody { display: block; }
+  .data-table.settings-users-table tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 12px 16px;
+  }
+  .data-table.settings-users-table tbody td,
+  .data-table.settings-users-table td:first-child,
+  .data-table.settings-users-table td:last-child {
+    display: block;
+    padding: 0;
+    white-space: normal;
+  }
+  .data-table.settings-users-table td.settings-users-role-col { display: none; }
+  .data-table.settings-users-table tbody td:first-child { flex: 1 1 100%; }
+  .settings-user-email { max-width: none; overflow-wrap: anywhere; }
+  .data-table.settings-users-table td.settings-users-actions-col { flex: 1 1 100%; width: auto; }
+  .settings-user-actions { justify-content: flex-start; flex-wrap: wrap; }
+  .settings-btn-label { display: inline; }
+  .settings-users-toolbar .search-input { flex: 1 1 100%; }
+  .settings-users-status { flex: 1 1 auto; }
+}
 
 /* ── Roles Grid ───────────────────────────────────────── */
 .settings-roles-grid {
@@ -144,17 +247,3 @@
    field-row / input / form-error styles, live in components/Common/Common.css:
    the Logout, My Profile and Change Password dialogs open on every page, and
    this file only loads once Settings has been opened. */
-
-/* ── Responsive ───────────────────────────────────────── */
-/* Wrap user rows earlier than the field-row breakpoint below: with the
-   avatar, company-code badges, status badge, and two buttons all sharing
-   the row, the name/email column gets squeezed to an awkward width (and
-   the name can wrap mid-word) well before 640px. */
-@media (max-width: 900px) {
-  .settings-user-row {
-    flex-wrap: wrap;
-  }
-  .settings-user-info { min-width: 180px; }
-  .settings-user-role { width: auto; }
-}
-

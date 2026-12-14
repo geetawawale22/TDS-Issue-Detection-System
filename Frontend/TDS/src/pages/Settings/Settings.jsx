@@ -211,7 +211,7 @@ export default function Settings() {
       {/* Tab content */}
       <div className="settings-content">
         {activeTab === 'users' && isAdmin && (
-          <div className="table-card" style={{ maxWidth: 720 }}>
+          <div className="table-card settings-users-card">
             <div className="table-card-header">
               <div className="table-card-title">User Management</div>
               <button className="btn btn-primary btn-sm" onClick={() => setShowCreateModal(true)}>
@@ -219,34 +219,31 @@ export default function Settings() {
               </button>
             </div>
 
-            <div className="filter-bar" style={{ boxShadow: 'none', margin: '0 16px 10px' }}>
-              <div className="filter-bar-top">
-                <div className="filter-bar-label"><Search size={13} />Search</div>
-                <SearchInput
-                  value={userSearch}
-                  onChange={setUserSearch}
-                  placeholder="Search name or email…"
-                />
-              </div>
-              <div className="filter-bar-controls">
-                <select
-                  className="filter-select"
-                  value={userStatusFilter}
-                  onChange={(e) => setUserStatusFilter(e.target.value)}
+            <div className="settings-users-toolbar">
+              <div className="filter-bar-label"><Search size={13} />Search</div>
+              <SearchInput
+                value={userSearch}
+                onChange={setUserSearch}
+                placeholder="Search name or email…"
+              />
+              <select
+                className="filter-select settings-users-status"
+                value={userStatusFilter}
+                onChange={(e) => setUserStatusFilter(e.target.value)}
+                aria-label="Filter by status"
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="deactivated">Deactivated</option>
+              </select>
+              {(userSearch || userStatusFilter !== 'all') && (
+                <button
+                  className="filter-reset-btn"
+                  onClick={() => { setUserSearch(''); setUserStatusFilter('all') }}
                 >
-                  <option value="all">All Statuses</option>
-                  <option value="active">Active</option>
-                  <option value="deactivated">Deactivated</option>
-                </select>
-                {(userSearch || userStatusFilter !== 'all') && (
-                  <button
-                    className="filter-reset-btn"
-                    onClick={() => { setUserSearch(''); setUserStatusFilter('all') }}
-                  >
-                    <RotateCcw size={12} />Reset
-                  </button>
-                )}
-              </div>
+                  <RotateCcw size={12} />Reset
+                </button>
+              )}
             </div>
 
             {usersLoading && <div style={{ padding: 16, fontSize: 12.5, color: 'var(--color-text-muted)' }}>Loading users…</div>}
@@ -256,77 +253,113 @@ export default function Settings() {
               <div style={{ padding: 16, fontSize: 12.5, color: 'var(--color-text-muted)' }}>No users match your search or filter.</div>
             )}
 
-            {!usersLoading && !usersError && filteredUsers.map((u) => (
-              <div key={u.id} className="settings-user-row" style={{ flexWrap: 'wrap', gap: 10 }}>
-                <div className="settings-user-avatar">{initials(u.full_name)}</div>
-                <div className="settings-user-info">
-                  <div className="settings-user-name">{u.full_name}</div>
-                  <div className="settings-user-email">{u.email}</div>
-                </div>
-                <span className="settings-user-role">{capitalize(u.role)}</span>
-
-                {/* Company code chips — click to grant/revoke directly, admins implicitly have all */}
-                <div className="settings-user-codes" title={u.role === 'admin' ? 'Admins have access to all company codes' : undefined}>
-                  {adminService.VALID_COMPANY_CODES.map((code) => {
-                    const has = u.role === 'admin' || u.company_codes.includes(code)
-                    return (
-                      <button
-                        key={code}
-                        type="button"
-                        disabled={u.role === 'admin' || busyUserId === u.id}
-                        onClick={() => handleToggleCompanyCode(u, code)}
-                        title={u.role === 'admin' ? 'Admins have access to all company codes' : has ? `Revoke ${code}` : `Grant ${code}`}
-                        className={`company-code-badge company-code-badge--toggle ${has ? 'is-granted' : ''}`}
-                      >
-                        {code}
-                      </button>
-                    )
-                  })}
-                </div>
-
-                {u.invite_pending ? (
-                  <StatusBadge label="Invite pending" tone="info" />
-                ) : (
-                  <StatusBadge label={u.is_active ? 'Active' : 'Deactivated'} tone={u.is_active ? 'success' : 'warning'} />
-                )}
-                {u.invite_pending && (
-                  <button
-                    className="btn btn-outline btn-sm"
-                    title="Get a set-password link to send to this user"
-                    disabled={busyUserId === u.id}
-                    onClick={() => handleGetInviteLink(u)}
-                  >
-                    <Link2 size={12} />Invite link
-                  </button>
-                )}
-                <button
-                  className="btn btn-icon btn-sm"
-                  title="Edit user"
-                  aria-label={`Edit ${u.full_name}`}
-                  disabled={busyUserId === u.id}
-                  onClick={() => setEditingUser(u)}
-                >
-                  <Pencil size={13} />
-                </button>
-                <button
-                  className="btn btn-outline btn-sm"
-                  disabled={busyUserId === u.id}
-                  onClick={() => handleToggleActive(u)}
-                >
-                  {u.is_active ? 'Deactivate' : 'Activate'}
-                </button>
-                <button
-                  className="btn btn-icon btn-sm"
-                  title="Delete user"
-                  aria-label={`Delete ${u.full_name}`}
-                  disabled={busyUserId === u.id}
-                  onClick={() => setDeletingUser(u)}
-                  style={{ color: 'var(--color-danger)' }}
-                >
-                  <Trash2 size={13} />
-                </button>
+            {!usersLoading && !usersError && filteredUsers.length > 0 && (
+              <div className="data-table-wrapper">
+                <table className="data-table settings-users-table">
+                  <thead>
+                    <tr>
+                      <th>User</th>
+                      <th className="settings-users-role-col">Role</th>
+                      <th>Company codes</th>
+                      <th>Status</th>
+                      <th className="settings-users-actions-col">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredUsers.map((u) => (
+                      <tr key={u.id}>
+                        <td>
+                          <div className="settings-user-cell">
+                            <div className="settings-user-avatar">{initials(u.full_name)}</div>
+                            <div className="settings-user-info">
+                              <div className="settings-user-name">{u.full_name}</div>
+                              <div className="settings-user-email" title={u.email}>{u.email}</div>
+                              <div className="settings-user-role-inline">{capitalize(u.role)}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="settings-user-role settings-users-role-col">{capitalize(u.role)}</td>
+                        <td className="settings-users-codes-cell">
+                          {/* Company code chips — click to grant/revoke directly; admins implicitly have all */}
+                          {u.role === 'admin' ? (
+                            <span className="settings-user-all-codes" title="Admins have access to all company codes">
+                              All company codes
+                            </span>
+                          ) : (
+                            <div className="settings-user-codes">
+                              {adminService.VALID_COMPANY_CODES.map((code) => {
+                                const has = u.company_codes.includes(code)
+                                return (
+                                  <button
+                                    key={code}
+                                    type="button"
+                                    disabled={busyUserId === u.id}
+                                    onClick={() => handleToggleCompanyCode(u, code)}
+                                    title={has ? `Revoke ${code}` : `Grant ${code}`}
+                                    aria-pressed={has}
+                                    className={`company-code-badge company-code-badge--toggle ${has ? 'is-granted' : ''}`}
+                                  >
+                                    {code}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </td>
+                        <td className="settings-users-status-cell">
+                          {u.invite_pending ? (
+                            <StatusBadge label="Invite pending" tone="info" />
+                          ) : (
+                            <StatusBadge label={u.is_active ? 'Active' : 'Deactivated'} tone={u.is_active ? 'success' : 'warning'} />
+                          )}
+                        </td>
+                        <td className="settings-users-actions-col">
+                          <div className="settings-user-actions">
+                            {u.invite_pending && (
+                              <button
+                                className="btn btn-outline btn-sm"
+                                title="Get a set-password link to send to this user"
+                                aria-label={`Invite link for ${u.full_name}`}
+                                disabled={busyUserId === u.id}
+                                onClick={() => handleGetInviteLink(u)}
+                              >
+                                <Link2 size={12} /><span className="settings-btn-label">Invite link</span>
+                              </button>
+                            )}
+                            <button
+                              className="btn btn-outline btn-sm settings-user-toggle-btn"
+                              disabled={busyUserId === u.id}
+                              onClick={() => handleToggleActive(u)}
+                            >
+                              {u.is_active ? 'Deactivate' : 'Activate'}
+                            </button>
+                            <button
+                              className="btn btn-icon btn-sm"
+                              title="Edit user"
+                              aria-label={`Edit ${u.full_name}`}
+                              disabled={busyUserId === u.id}
+                              onClick={() => setEditingUser(u)}
+                            >
+                              <Pencil size={13} />
+                            </button>
+                            <button
+                              className="btn btn-icon btn-sm"
+                              title="Delete user"
+                              aria-label={`Delete ${u.full_name}`}
+                              disabled={busyUserId === u.id}
+                              onClick={() => setDeletingUser(u)}
+                              style={{ color: 'var(--color-danger)' }}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            ))}
+            )}
           </div>
         )}
 
