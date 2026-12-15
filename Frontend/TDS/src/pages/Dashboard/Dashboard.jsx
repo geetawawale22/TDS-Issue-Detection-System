@@ -279,7 +279,8 @@ export default function Dashboard() {
       value: Number(kpisLive.resolved).toLocaleString('en-IN'),
       icon: CheckCircle2,
       tone: 'success',
-      target: { status: 'resolved' },
+      // Resolved issues are listed in Correction Center, not TDS Analysis.
+      path: '/correction-center',
     },
     {
       label: 'Open Issues',
@@ -466,10 +467,17 @@ export default function Dashboard() {
 
       <div className="kpi-grid">
         {kpis.map((k) => {
-          // A card without a target (Issues Found) is a total only.
-          const Card = k.target ? 'button' : 'div'
-          const cardProps = k.target
-            ? { className: 'kpi-card kpi-card-clickable', type: 'button', onClick: () => navigateToIssues(k.target), 'aria-label': `Open issues filtered by ${k.label}` }
+          // A card opens another page (path), TDS Analysis with a filter (target),
+          // or nothing: Issues Found is a total only.
+          const opens = k.path || k.target
+          const Card = opens ? 'button' : 'div'
+          const cardProps = opens
+            ? {
+              className: 'kpi-card kpi-card-clickable',
+              type: 'button',
+              onClick: () => (k.path ? navigate(k.path) : navigateToIssues(k.target)),
+              'aria-label': k.path ? `Open ${k.label} in Correction Center` : `Open issues filtered by ${k.label}`,
+            }
             : { className: 'kpi-card kpi-card-static' }
           return (
             <Card key={k.label} {...cardProps}>

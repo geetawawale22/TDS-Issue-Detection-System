@@ -111,7 +111,7 @@ const MODE_TEXT = {
   },
   resolved: {
     title: 'Corrected / Resolved Issues',
-    sub: 'Issues resolved by a later run (reversal, correction entry referencing the document, or no longer raised) or matched by hand. Open issues are on TDS Analysis.',
+    sub: 'Every resolved issue: resolved by a later run (reversal, correction entry referencing the document, or no longer raised) or corrected by hand (Match SAP Rows, listed in Manually Corrected Issues below). Open issues are on TDS Analysis.',
   },
   both: {
     title: 'Issue History',

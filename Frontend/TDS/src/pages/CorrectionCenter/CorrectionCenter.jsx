@@ -259,7 +259,7 @@ export default function CorrectionCenter() {
   const reload = useCallback(() => {
     setLoadError('')
     return loadCorrectionRegister(dispatch, { background: true })
-      .catch((error) => setLoadError(error.message || 'Could not load the correction register'))
+      .catch((error) => setLoadError(error.message || 'Could not load the manually corrected issues'))
   }, [dispatch])
 
   // Fresh copy on every visit: other users may have matched, undone or approved since.
@@ -354,16 +354,17 @@ export default function CorrectionCenter() {
         </div>
         <div className="issues-header-actions">
           <LiveDataBadge />
-          <button className="btn btn-outline" type="button" onClick={exportRows} title="Download the rows shown below as CSV">
-            <Download size={14} />Export
-          </button>
         </div>
       </div>
+
+      {/* Corrected / resolved issues first (every way an issue gets resolved);
+          the issues corrected by hand with Match SAP Rows below. */}
+      <IssueHistory mode="resolved" refreshKey={historyKey} />
 
       <div className="table-card correction-register-card">
         <div className="table-card-header">
           <div>
-            <div className="table-card-title"><ClipboardList size={15} />Manual Correction Register</div>
+            <div className="table-card-title"><ClipboardList size={15} />Manually Corrected Issues</div>
             <div className="table-card-sub">
               SAP rows matched to issues from TDS Analysis · shared by all users
               {' · '}
@@ -373,6 +374,9 @@ export default function CorrectionCenter() {
               {totals.awaiting > 0 && <>{' · '}<strong>{totals.awaiting}</strong> awaiting approval</>}
             </div>
           </div>
+          <button className="btn btn-outline btn-sm" type="button" onClick={exportRows} title="Download the manually corrected issues shown below as CSV">
+            <Download size={14} />Export
+          </button>
         </div>
 
         <div className="correction-register-toolbar">
@@ -432,14 +436,12 @@ export default function CorrectionCenter() {
             </div>
           ) : (
             <div className="empty-state">
-              <div className="empty-state-title">No manual corrections saved</div>
+              <div className="empty-state-title">No manually corrected issues</div>
               <div className="empty-state-desc">In TDS Analysis, review an issue and click Match SAP Rows. Saved groups appear here.</div>
             </div>
           )}
         />
       </div>
-
-      <IssueHistory mode="resolved" refreshKey={historyKey} />
 
       {dialog && (
         <ActionDialog action={dialog.action} group={dialog.group} busy={busy}

@@ -21,7 +21,7 @@ function signedCurrency(value) {
 function defaultResolvedText(issue) {
   if (issue.correctionGroupId) {
     const method = CORRECTION_METHOD_LABELS[issue.correctionMethod]
-    return `This issue is corrected by matched SAP rows (${issue.correctionGroupId}${method ? ` · ${method}` : ''}). See the Correction Register below and in Correction Center.`
+    return `This issue is corrected by matched SAP rows (${issue.correctionGroupId}${method ? ` · ${method}` : ''}). See Manually Corrected Issues below and in Correction Center.`
   }
   return 'This issue is marked corrected.'
 }
@@ -139,7 +139,7 @@ export default function IssueDrawer({ issue, open, onClose, correctionGroups = [
                 <div className="issue-drawer-section-title"><Lightbulb size={13} />Recommended Action</div>
                 <div className="issue-drawer-desc" style={{ borderColor: 'var(--color-success-border)', background: 'var(--color-success-bg)' }}>
                   {issue.status === 'resolved' ? (
-                    <em>{resolvedNote ? 'No action needed — the issue was resolved by the entries listed below.' : 'No action needed — correction is recorded in the manual correction register.'}</em>
+                    <em>{resolvedNote ? 'No action needed — the issue was resolved by the entries listed below.' : 'No action needed — the correction is recorded in Manually Corrected Issues (Correction Center).'}</em>
                   ) : getRecommendedAction(issue)}
                 </div>
 
@@ -156,7 +156,7 @@ export default function IssueDrawer({ issue, open, onClose, correctionGroups = [
 
                 {correctionGroups.length > 0 && (
                   <div className="issue-correction-panel">
-                    <div className="issue-drawer-section-title"><ClipboardList size={13} />Correction Register</div>
+                    <div className="issue-drawer-section-title"><ClipboardList size={13} />Manually Corrected Issues</div>
                     {correctionGroups.map((group) => (
                       <div className="issue-correction-group" key={group.groupId}>
                         <div className="issue-correction-group-head">

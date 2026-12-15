@@ -141,7 +141,18 @@ export const HELP_SECTIONS = [
     icon: GitPullRequestArrow,
     body: ({ isAdmin }) => (
       <>
-        <p>The register of manual corrections: SAP rows matched to an issue with <em>Match SAP Rows</em> on TDS Analysis. Everyone sees the same register.</p>
+        <p>
+          At the top, <strong>Corrected / Resolved Issues</strong>: every resolved issue, however it was resolved (see below). Under it,
+          <strong> Manually Corrected Issues</strong>: SAP rows matched to an issue by hand with <em>Match SAP Rows</em> on TDS Analysis.
+          Everyone sees the same list. The Dashboard’s Resolved Issues card opens this page.
+        </p>
+        <h3>How an issue gets resolved</h3>
+        <ul>
+          <li><strong>Reversed / cancelled</strong>: the document was reversed, or credit memos referencing it cancel it fully.</li>
+          <li><strong>Correction posted</strong>: entries referencing the document (TDS top-up, credit memo, supplementary invoice) bring its TDS within ₹1 of the expected amount. Entries found on different days add up. If some shortfall is left, the issue stays open as partly corrected.</li>
+          <li><strong>No longer raised</strong>: a later analysis checked the same line and the rule no longer raises it. If it is raised again, the issue opens again.</li>
+          <li><strong>Resolved by hand</strong>: matched with <em>Match SAP Rows</em>. It counts as resolved as soon as the match is saved; Reject or Undo opens it again. A later analysis never opens it again.</li>
+        </ul>
         <h3>Correction methods</h3>
         <ul>
           <li><strong>Difference Only</strong>: only the missing TDS was posted (an additional deduction), or the excess was reversed.</li>
@@ -149,8 +160,8 @@ export const HELP_SECTIONS = [
         </ul>
         <h3>Statuses</h3>
         <ul>
-          <li><strong>Awaiting Approval</strong>: matched, waiting for an admin to check it.</li>
-          <li><strong>Approved</strong>: the issue counts as resolved.</li>
+          <li><strong>Awaiting Approval</strong>: matched, waiting for an admin to check it. The issue already counts as resolved.</li>
+          <li><strong>Approved</strong>: an admin checked the match; the issue stays resolved.</li>
           <li><strong>Rejected</strong>: the issue opens again; a reason is always recorded.</li>
           <li><strong>Undone</strong>: the person who matched it cancelled the match; the issue opens again.</li>
         </ul>
@@ -160,7 +171,7 @@ export const HELP_SECTIONS = [
           </Note>
         )}
         <p>
-          Click a row to see the SAP documents in it. The header shows the total SAP correction and any amount still short.
+          In Manually Corrected Issues, click a row to see the SAP documents in it. The header shows the total SAP correction and any amount still short.
           Filter by status, method, section, whether the amounts reconcile, and the match date; <em>Export</em> downloads the rows shown.
         </p>
       </>
