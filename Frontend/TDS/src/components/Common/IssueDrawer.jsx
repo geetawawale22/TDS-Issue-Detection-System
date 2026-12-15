@@ -95,7 +95,10 @@ export default function IssueDrawer({ issue, open, onClose, correctionGroups = [
                       ] : []),
                     ]
                     const rateFields = [
-                      { label: 'Applied Rate',   value: issue.appliedRate == null ? '—' : `${Number(issue.appliedRate).toFixed(2)}%`, mono: true },
+                      // No TDS deducted means nothing was applied: show 0%, not the
+                      // rate keyed on the SAP tax code (the backend's zero-base fallback).
+                      { label: 'Applied Rate',   value: (Number(issue.tdsAmount) || 0) === 0 ? '0.00%'
+                          : issue.appliedRate == null ? '—' : `${Number(issue.appliedRate).toFixed(2)}%`, mono: true },
                       // The TDS Amount *is* the applied amount — not baseAmount × appliedRate,
                       // which can drift from the actual figure by rounding.
                       { label: 'Applied TDS Amount', value: formatCurrency(Math.abs(Number(issue.tdsAmount) || 0)), mono: true },

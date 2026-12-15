@@ -44,6 +44,7 @@ def test_recurring_issue_takes_the_latest_rule_wording(db):
 
     [saved] = db.query(TrackedIssue).all()
     assert saved.description == "Interest: 194A at 10%"
-    assert saved.section == "194A"
+    # Section and base are SAP's (none sent), not the rule's estimate.
+    assert saved.section == "—"
     assert float(saved.expected_rate) == 10.0
-    assert float(saved.tax_impact) == 2267.27
+    assert float(saved.tax_impact) == 0.0

@@ -1248,13 +1248,9 @@ def _transaction_issue(issue_id: int, txn, rule_issue) -> dict[str, Any]:
     if applied_rate is None:
         applied_rate = txn.tds_deducted_rate
     tax_impact = 0.0
+    # Only SAP's own base: a rule's estimated base (Possible Missed TDS
+    # Deduction) stays in its message, so a zero SAP base gives ₹0 here.
     tax_base_amount = _get_tds_base_amount(txn)
-    # SAP sends no base for a row with no TDS; the rule may have estimated one
-    # (Possible Missed TDS Deduction), so expected TDS / tax impact are not ₹0.
-    estimated_base = getattr(rule_issue, "estimated_base", None)
-    if not tax_base_amount and estimated_base:
-        tax_base_amount = estimated_base
-        base_amount = estimated_base
     if tax_base_amount is not None and expected_rate is not None:
         expected_tds = abs(float(tax_base_amount) * expected_rate / 100)
         actual_tds = abs(float(txn.tds_deducted_amount or 0.0))
@@ -1266,12 +1262,12 @@ def _transaction_issue(issue_id: int, txn, rule_issue) -> dict[str, Any]:
         recommended_action = "LDC exists, but the transaction date is before the certificate validity period, so LDC is not applied. Normal TDS is expected for this transaction date."
     elif category == "LDC Expired":
         recommended_action = "LDC exists, but the transaction date is after the certificate validity period, so LDC is not applied. Normal TDS is expected for this transaction date."
+    # The section SAP sent, not the one a rule or the GL master expects
+    # (that stays in ruleSection, which the section filters also match).
     effective_section = (
         txn.tds_new_section
         if txn.posting_date >= NEW_ACT_EFFECTIVE_DATE and txn.tds_new_section
-        else rule_issue.expected_section
-        or txn.expected_tds_section
-        or txn.tds_legacy_section
+        else txn.tds_legacy_section
         or txn.tds_deducted_section
         or txn.tds_new_section
         or "—"

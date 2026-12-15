@@ -59,6 +59,9 @@ const VIEW_LABELS = {
   issue_not_deducted: 'Issues - TDS Not Deducted',
 }
 
+// "Issues - TDS Not Deducted" shows no TDS Note column, so its download has none either.
+const NO_TDS_NOTE_CSV_COLUMNS = VALIDATION_CSV_COLUMNS.filter((column) => column.label !== 'TDS Note')
+
 function isRowTdsDeducted(row) {
   return Math.abs(Number(row?.tdsAmount || 0)) > 0
 }
@@ -1088,7 +1091,10 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
         return
       }
       const exportRows = view === 'issue' ? rows.map((row, index) => serverTableRow(row, 'issue', index + 1)) : rows
-      downloadCsv(`${fileBase}-${suffix}.csv`, view === 'issue' ? ISSUE_CSV_COLUMNS : VALIDATION_CSV_COLUMNS, exportRows)
+      const columns = view === 'issue' ? ISSUE_CSV_COLUMNS
+        : view === 'issue_not_deducted' ? NO_TDS_NOTE_CSV_COLUMNS
+        : VALIDATION_CSV_COLUMNS
+      downloadCsv(`${fileBase}-${suffix}.csv`, columns, exportRows)
     } catch (err) {
       toast.dismiss(toastId)
       toast.error(err.message || 'Could not prepare the download')
@@ -1112,7 +1118,7 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
       passed_deducted: { rows: bucketRows.passed_deducted, columns: VALIDATION_CSV_COLUMNS, suffix: 'tds-properly-deducted' },
       issue_deducted: { rows: bucketRows.issue_deducted, columns: VALIDATION_CSV_COLUMNS, suffix: 'issues-tds-deducted' },
       passed_not_deducted: { rows: bucketRows.passed_not_deducted, columns: VALIDATION_CSV_COLUMNS, suffix: 'tds-not-applicable' },
-      issue_not_deducted: { rows: bucketRows.issue_not_deducted, columns: VALIDATION_CSV_COLUMNS, suffix: 'issues-tds-not-deducted' },
+      issue_not_deducted: { rows: bucketRows.issue_not_deducted, columns: NO_TDS_NOTE_CSV_COLUMNS, suffix: 'issues-tds-not-deducted' },
     }[kind]
     if (!exportSpec || exportSpec.rows.length === 0) {
       toast('No rows to export')
@@ -1188,9 +1194,9 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
     { key: 'profitCenter', header: 'Profit Center', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{r.profitCenter || '—'}</span> },
     { key: 'baseAmount', header: 'Base Amt', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.baseAmount)}</span> },
     { key: 'tdsAmount', header: 'TDS (₹)', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.tdsAmount)}</span> },
-    // TDS Note is shown only in the "TDS Not Deducted" and
-    // "Passed - TDS Not Applicable" views.
-    ...(['tds_not_deducted', 'skipped', 'passed_not_deducted', 'issue_not_deducted'].includes(validationView) ? [
+    // TDS Note is shown only in the "TDS Not Deducted", "Skipped" and
+    // "TDS Not Applicable" views (not "Issues - TDS Not Deducted").
+    ...(['tds_not_deducted', 'skipped', 'passed_not_deducted'].includes(validationView) ? [
       { key: 'tdsNote', header: 'TDS Note', render: (r) => (
         r.tdsNote
           ? <span className="issues-tds-note" title={r.tdsNote}>{r.tdsNote}</span>

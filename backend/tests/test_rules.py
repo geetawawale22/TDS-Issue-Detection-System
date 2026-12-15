@@ -1303,8 +1303,10 @@ def test_missed_tds_uses_the_vendors_own_section_and_estimates_the_base():
     assert round(issue.estimated_base, 2) == 7500.0  # 8,850 at the vendor's 7,500 / 8,850 base ratio
     assert "had TDS deducted on 2 of its 3 invoices" in issue.message
     built = _transaction_issue(1, missed, issue)
-    assert built["section"] == "194C"
-    assert built["taxImpact"] == 75.0
+    # The issue shows SAP's section and base (none sent); the estimate stays in the message.
+    assert built["section"] == "—"
+    assert built["ruleSection"] == "194C"
+    assert built["taxImpact"] == 0.0
 
 
 def test_missed_tds_on_interest_text_expects_194a():
@@ -1315,7 +1317,7 @@ def test_missed_tds_on_interest_text_expects_194a():
 
     assert (issue.expected_section, issue.expected_rate) == ("194A", 10.0)
     assert issue.estimated_base == 22672.74  # interest carries no GST
-    assert _transaction_issue(1, interest, issue)["taxImpact"] == 2267.27
+    assert _transaction_issue(1, interest, issue)["taxImpact"] == 0.0  # SAP sent no base
 
 
 def test_line_item_text_column_is_read_as_description():
