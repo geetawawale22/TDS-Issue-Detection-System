@@ -453,20 +453,48 @@ def _pan_failure_reason(txn: Transaction) -> Optional[str]:
 
 
 
-def _section_key(value: Optional[str]) -> Optional[str]:
+# SAP's own TDS section codes are at most 4 characters, so 194J(a) and 194J(b)
+# arrive as 94JA / 94JB, 194IA as 94IA, and so on. The rules key on 194J etc.
+SAP_SHORT_SECTION_CODES = {"94JA": "194J", "94JB": "194J"}
+# The short code also says which 194J rate applies: (a) technical services 2%, (b) professional 10%.
+SAP_SHORT_SECTION_RATES = {"94JA": 2.0, "94JB": 10.0}
+
+
+def _raw_section_code(value: Optional[str]) -> Optional[str]:
     if not value:
         return None
     return value.strip().upper().split("/")[0].strip() or None
 
 
+def canonical_section(value: Optional[str]) -> Optional[str]:
+    """Section code as the rules key it: '94JB' -> '194J', '94IA' -> '194IA', '194C' -> '194C'."""
+    code = _raw_section_code(value)
+    if not code:
+        return None
+    if code in SAP_SHORT_SECTION_CODES:
+        return SAP_SHORT_SECTION_CODES[code]
+    if re.fullmatch(r"94[A-Z]{1,3}", code) and f"1{code}" in SECTIONS:
+        return f"1{code}"
+    return code
+
+
+def _section_key(value: Optional[str]) -> Optional[str]:
+    return canonical_section(value)
+
+
+def _expected_section_code(txn: Transaction) -> Optional[str]:
+    """The section code _expected_section reads, as SAP wrote it (94JB stays 94JB)."""
+    return (
+        _raw_section_code(txn.expected_tds_section)
+        or _raw_section_code(txn.tds_applicable_section)
+        or _raw_section_code(txn.tds_deducted_section)
+        or _raw_section_code(txn.tds_legacy_section)
+    )
+
+
 def _expected_section(txn: Transaction) -> Optional[str]:
     """GL-derived section wins; SAP applicable/deducted section are fallbacks."""
-    return (
-        _section_key(txn.expected_tds_section)
-        or _section_key(txn.tds_applicable_section)
-        or _section_key(txn.tds_deducted_section)
-        or _section_key(txn.tds_legacy_section)
-    )
+    return canonical_section(_expected_section_code(txn))
 
 
 def _actual_section(txn: Transaction) -> Optional[str]:
@@ -541,7 +569,10 @@ def _get_statutory_rate(txn: Transaction) -> Optional[float]:
     """
     if txn.tds_applicable_rate is not None:
         return txn.tds_applicable_rate
-    return statutory_rate_for_section(_expected_section(txn), txn)
+    code = _expected_section_code(txn)
+    if code in SAP_SHORT_SECTION_RATES:
+        return SAP_SHORT_SECTION_RATES[code]
+    return statutory_rate_for_section(canonical_section(code), txn)
 
 
 def _get_applicable_rate(txn: Transaction) -> Optional[float]:
@@ -556,7 +587,7 @@ def _get_applicable_rate(txn: Transaction) -> Optional[float]:
     if txn.ldc_approved_rate is not None:
         return txn.ldc_approved_rate
     if txn.ldc_exemption_percent is not None and statutory_rate is not None:
-        return statutory_rate * (1 - txn.ldc_exemption_percent / 100)
+        return round(statutory_rate * (1 - txn.ldc_exemption_percent / 100), 4)
     return statutory_rate
 
 
@@ -945,7 +976,8 @@ def _ldc_rate(txn: Transaction) -> tuple[float, str]:
         return txn.ldc_approved_rate, f"approved LDC rate {txn.ldc_approved_rate}%"
     applicable_rate = _get_statutory_rate(txn) or 0.0
     return (
-        applicable_rate * (1 - txn.ldc_exemption_percent / 100),
+        # Rounded: 10 x (1 - 70/100) is 3.0000000000000004 in floating point.
+        round(applicable_rate * (1 - txn.ldc_exemption_percent / 100), 4),
         f"{txn.ldc_exemption_percent}% exemption",
     )
 
@@ -981,7 +1013,13 @@ def check_lower_deduction_cert(txn: Transaction) -> Optional[TDSIssue]:
 
     if txn.basic_amount is None:
         return None  # certificate validity can be checked above; amount cannot
-    applicable_rate = _get_statutory_rate(txn) or 0.0
+    applicable_rate = _get_statutory_rate(txn)
+    if applicable_rate is None and txn.ldc_approved_rate is None and txn.ldc_exemption_percent < 100:
+        # A partial exemption reduces the normal rate, so without that rate
+        # (no section, 194I without the rent nature, a section with no fixed
+        # rate) the certified rate is unknown. It is not 0%: the other checks
+        # handle the row instead of an LDC mismatch against a made-up 0%.
+        return None
     cert_rate, rate_text = _ldc_rate(txn)
     # SAP posts base and TDS with independent signs (e.g. base on the credit
     # side, TDS positive), so compare magnitudes only.
@@ -992,7 +1030,7 @@ def check_lower_deduction_cert(txn: Transaction) -> Optional[TDSIssue]:
     if not _tds_amount_matches(expected_tds, actual_tds):
         statutory_rate_text = (
             f" Normal statutory rate is {applicable_rate}%;"
-            if txn.ldc_approved_rate is None
+            if txn.ldc_approved_rate is None and applicable_rate is not None
             else ""
         )
         return TDSIssue(

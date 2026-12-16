@@ -1373,3 +1373,64 @@ def test_linked_advance_with_no_tds_gets_one_advance_issue_with_both_texts():
     assert len(issues) == 1
     assert "should have been deducted" in issues[0]["description"]
     assert "linked to invoice 5100004001" in issues[0]["description"]
+
+
+def _ldc_transaction(section: str, exemption: float, tds: float, pan: str = "ABCFA1234K") -> Transaction:
+    return Transaction(
+        doc_number="TEST-LDC", doc_type="KR", posting_date=date(2025, 8, 4), vendor_code="V001",
+        vendor_pan=pan, vendor_category=_derive_vendor_category(pan),
+        bill_amount=100_000, basic_amount=100_000, tds_deducted_section=section,
+        tds_deducted_amount=tds, ldc_exemption_number="1AB0725BXV", ldc_exemption_percent=exemption,
+        ldc_exempt_from=date(2025, 4, 1), ldc_exempt_to=date(2026, 3, 31),
+    )
+
+
+def test_ldc_70_percent_exemption_expects_30_percent_of_the_statutory_rate():
+    # 194J at 10%, 70% exempt -> 3%; 194C company at 2%, 70% exempt -> 0.6%.
+    [issue] = run_all_checks(_ldc_transaction("194J", 70, 10_000))
+    assert issue.category == "TDS Not Deducted as per LDC"
+    assert issue.expected_rate == 3.0
+    [issue] = run_all_checks(_ldc_transaction("194C", 70, 2_000))
+    assert issue.expected_rate == 0.6
+    # ₹600 on ₹1,00,000 is exactly 0.6%: only the informational "deducted as per LDC" note.
+    assert [issue.severity for issue in run_all_checks(_ldc_transaction("194C", 70, 600))] == ["low"]
+
+
+def test_ldc_partial_exemption_with_unknown_normal_rate_is_never_expected_at_0_percent():
+    # 194I without the rent nature has no single normal rate: 70% of it is unknown, not 0%.
+    issues = run_all_checks(_ldc_transaction("194I", 70, 2_000))
+    assert all(issue.category != "TDS Not Deducted as per LDC" for issue in issues)
+    assert all(issue.expected_rate != 0 for issue in issues)
+    # A nil (100%) certificate still expects 0%, whatever the normal rate.
+    [issue] = run_all_checks(_ldc_transaction("194I", 100, 2_000))
+    assert issue.category == "TDS Not Deducted as per LDC" and issue.expected_rate == 0.0
+
+
+def test_sap_short_section_codes_read_as_194j_with_their_own_rate():
+    # 3189544009: SAP section 94JB (194J(b), professional 10%), LDC 70% -> 3%; ₹799 on ₹26,606.88 is 3.00%.
+    txn = _ldc_transaction("94JB", 70, 799)
+    txn.basic_amount = -26_606.88
+    txn.bill_amount = -26_606.88
+    txn.tds_legacy_section = "94JB"
+    assert _get_applicable_rate(txn) == 3.0
+    assert [issue.severity for issue in run_all_checks(txn)] == ["low"]  # deducted as per LDC
+
+    short = _ldc_transaction("94JB", 70, 100)
+    [issue] = run_all_checks(short)
+    assert issue.category == "TDS Not Deducted as per LDC" and issue.expected_rate == 3.0
+
+    # 94JA is 194J(a), technical services at 2%.
+    technical = _ldc_transaction("94JA", 0, 2_000)
+    technical.ldc_exemption_number = technical.ldc_exemption_percent = None
+    assert _get_applicable_rate(technical) == 2.0
+
+
+def test_canonical_section():
+    from rules.tds_rule_engine import canonical_section
+
+    assert canonical_section("94JB") == "194J"
+    assert canonical_section("94ja") == "194J"
+    assert canonical_section("94IA") == "194IA"
+    assert canonical_section("194J / 393(1)6(iii)") == "194J"
+    assert canonical_section("194C") == "194C"
+    assert canonical_section("94ZZ") == "94ZZ"

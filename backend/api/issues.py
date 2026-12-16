@@ -37,6 +37,7 @@ from ingestion.sap_translator import (
     looks_like_descriptive_tds_section,
 )
 from rules.tds_rule_engine import (
+    canonical_section,
     SECTION_194I_VALID_RATES,
     SECTION_194J_VALID_RATES,
     SECTIONS,
@@ -167,9 +168,8 @@ def _get_tds_base_amount(txn) -> float | None:
 
 
 def _normalise_section(value: str | None) -> str | None:
-    if not value:
-        return None
-    return value.strip().upper().split("/")[0].strip() or None
+    """'194J / 393(1)6(iii)' -> '194J'; SAP's short codes too ('94JB' -> '194J')."""
+    return canonical_section(value)
 
 
 def _withholding_key(wtax_type: str | None, wtax_code: str | None) -> str | None:
