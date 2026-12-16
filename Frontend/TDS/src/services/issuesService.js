@@ -62,6 +62,21 @@ const issuesService = {
     return data
   },
 
+  /** Saved SAP lines of every run for Match SAP Rows on Open Issues (doc no. / vendor / PAN / section search). */
+  async getMatchRows({ q = '', companyCode = '', excludeDoc = '' } = {}) {
+    const { data } = await api.get('/tracked-issues/match-rows', {
+      params: { q, company_code: companyCode || '', exclude_doc: excludeDoc || '' },
+      skipGlobalLoader: true,
+    })
+    return data
+  },
+
+  /** Line details for one saved issue's Review drawer (LDC certificate, WTax type/code, sections). */
+  async getTrackedIssueDetails(issueId) {
+    const { data } = await api.get(`/tracked-issues/${issueId}/details`, { skipGlobalLoader: true })
+    return data || {}
+  },
+
   /** Whether a rule run is still saved (false once clear_analysis.py wiped it). */
   async ruleRunExists(runId) {
     const { data } = await api.get(`/tracked-issues/runs/${runId}/exists`, { skipGlobalLoader: true })

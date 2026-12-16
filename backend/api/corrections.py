@@ -17,6 +17,7 @@ from services.correction_register import (
     create_group,
     group_to_dict,
     import_legacy_groups,
+    mark_not_an_issue,
     review_group,
     scoped_groups,
     undo_group,
@@ -66,6 +67,11 @@ class CreateCorrectionRequest(BaseModel):
     method: Literal["DIFFERENCE_ONLY", "FULL_REVERSAL"]
     remarks: str | None = None
     entries: list[CorrectionRow] = Field(min_length=1, max_length=200)
+
+
+class NotAnIssueRequest(BaseModel):
+    issue: CorrectionIssue
+    reason: str = Field(min_length=1, max_length=2000)
 
 
 class StatusNoteRequest(BaseModel):
@@ -133,6 +139,40 @@ def create_correction(
             entries=[row.model_dump() for row in body.entries],
             tracked_issue=tracked,
         )
+    except CorrectionError as error:
+        db.rollback()
+        _fail(error)
+    return _response(db, group, current_user, issueTracked=tracked is not None)
+
+
+def _tracked_issue_for(db: Session, user: User, issue: CorrectionIssue) -> TrackedIssue | None:
+    """The saved issue the request is about, after checking the user may act on its company."""
+    codes = get_user_company_codes(user, db)
+    company = (issue.companyCode or "").strip()
+    if user.role != "admin" and company and company not in codes:
+        raise HTTPException(status_code=403, detail="You do not have access to this company code.")
+    if not issue.issueKey:
+        return None
+    tracked = db.query(TrackedIssue).filter(TrackedIssue.issue_key == issue.issueKey).first()
+    if tracked is not None and user.role != "admin" and tracked.company_code not in codes:
+        raise HTTPException(status_code=403, detail="You do not have access to this company code.")
+    return tracked
+
+
+@router.post("/not-an-issue", status_code=status.HTTP_201_CREATED)
+def create_not_an_issue(
+    body: NotAnIssueRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """The rules raised this issue wrongly: resolve it as Not an Issue (no approval needed).
+
+    Its line counts as passed in the latest analysis, later runs keep it
+    resolved, and Correction Center lists who marked it, when and why.
+    """
+    tracked = _tracked_issue_for(db, current_user, body.issue)
+    try:
+        group = mark_not_an_issue(db, current_user, body.issue.model_dump(), body.reason, tracked)
     except CorrectionError as error:
         db.rollback()
         _fail(error)

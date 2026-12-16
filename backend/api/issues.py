@@ -1180,7 +1180,9 @@ def _mark_corrected_rows(issues, issue_txns, transactions, validation_rows) -> i
         if txn_id in still_open or row is None or row["status"] != "issue":
             continue
         first = row_issues[0]
-        row["status"] = "corrected"
+        # Every issue on it was marked "not an issue" by a user: the row passed.
+        not_an_issue = all(issue.get("resolutionType") == "NOT_AN_ISSUE" for issue in row_issues)
+        row["status"] = "passed" if not_an_issue else "corrected"
         row["originalReason"] = row["reason"]
         # Severity of the issue before it was resolved, for the Review drawer.
         row["originalSeverity"] = first.get("severity")
@@ -2211,8 +2213,10 @@ def run_analysis(
         corrected = _mark_corrected_rows(issues, issue_txns, transactions, validation_rows)
         if corrected:
             stats["issueRows"] = sum(row["status"] == "issue" for row in validation_rows)
-            stats["correctedRows"] = corrected
-            stats["validatedRows"] = stats["passedRows"] + stats["issueRows"] + corrected
+            # Lines a user marked "not an issue" count as passed, not corrected.
+            stats["correctedRows"] = sum(row["status"] == "corrected" for row in validation_rows)
+            stats["passedRows"] = sum(row["status"] == "passed" for row in validation_rows)
+            stats["validatedRows"] = stats["passedRows"] + stats["issueRows"] + stats["correctedRows"]
             stats["openIssues"] = sum(issue.get("status") != "resolved" for issue in issues)
         # Reports: a corrected document is filed where it stands now (e.g.
         # Properly Deducted after a top-up), not under its original issue.

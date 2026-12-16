@@ -336,6 +336,7 @@ class TrackedIssue(Base):
     # CORRECTION_POSTED — later document(s) referencing it bring TDS to the expected amount
     # NO_LONGER_FLAGGED — the document was re-checked and the rule no longer raises it
     # MANUAL            — a user matched SAP rows / resolved it by hand
+    # NOT_AN_ISSUE      — a user marked it as not an issue (the row counts as passed)
     resolution_note = Column(Text, nullable=True)
     correction_docs = Column(Text, nullable=True)
     # JSON list of {docNo, docType, postingDate, tdsAmount, link}
@@ -747,6 +748,8 @@ class UploadRow(Base):
             "status", "tds_deducted", "issue_tab", "report_category",
         ),
         Index("ix_upload_rows_run_status", "run_id", "status"),
+        # Rows of one document, when a user marks an issue on it not an issue (or undoes that).
+        Index("ix_upload_rows_run_doc", "run_id", "doc_no"),
     )
 
 

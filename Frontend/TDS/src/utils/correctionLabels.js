@@ -3,6 +3,7 @@
 export const CORRECTION_METHOD_LABELS = {
   DIFFERENCE_ONLY: 'Difference Only',
   FULL_REVERSAL: 'Full Reversal',
+  NOT_AN_ISSUE: 'Not an Issue',
 }
 
 export const CORRECTION_STATUS_LABELS = {
@@ -34,6 +35,12 @@ export const CORRECTION_ROLES_BY_METHOD = {
 
 // A difference up to ₹1 counts as reconciled (rounding in SAP); same as the backend.
 export const RECONCILE_TOLERANCE = 1
+
+/** Status label of a group; "Not an issue" needs no approval, so it reads Confirmed, not Approved. */
+export function correctionStatusLabel(group) {
+  if (group?.method === 'NOT_AN_ISSUE' && group.status === 'approved') return 'Confirmed'
+  return CORRECTION_STATUS_LABELS[group?.status] || group?.status
+}
 
 export function correctionStatusTone(status) {
   if (status === 'approved') return 'success'

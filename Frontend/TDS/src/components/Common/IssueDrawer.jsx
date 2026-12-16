@@ -1,11 +1,12 @@
-import { X, CheckCheck, FileText, Lightbulb, ClipboardList } from 'lucide-react'
+import { X, CheckCheck, CircleSlash, FileText, Lightbulb, ClipboardList } from 'lucide-react'
 import StatusBadge, { severityToTone, issueStatusToTone } from './StatusBadge'
 import { getDisplayIssueType, getRecommendedAction } from '@/data/issueTypes'
 import { formatCurrency, formatDate, formatStatusLabel } from '@/utils/utils'
 import {
-  CORRECTION_METHOD_LABELS, CORRECTION_ROLE_LABELS, CORRECTION_STATUS_LABELS, RECONCILE_TOLERANCE, correctionStatusTone,
+  CORRECTION_METHOD_LABELS, CORRECTION_ROLE_LABELS, RECONCILE_TOLERANCE, correctionStatusLabel, correctionStatusTone,
 } from '@/utils/correctionLabels'
 import './Common.css'
+import './Corrections.css'
 
 /**
  * `resolvedNote` replaces the default "corrected" banner text (e.g. how a later
@@ -19,6 +20,9 @@ function signedCurrency(value) {
 
 /** Banner text when no run-specific note is given: say what actually resolved the issue. */
 function defaultResolvedText(issue) {
+  if (issue.correctionMethod === 'NOT_AN_ISSUE' || issue.resolutionType === 'NOT_AN_ISSUE') {
+    return `Marked as not an issue${issue.correctionGroupId ? ` (${issue.correctionGroupId})` : ''}. See Manually Corrected Issues below and in Correction Center.`
+  }
   if (issue.correctionGroupId) {
     const method = CORRECTION_METHOD_LABELS[issue.correctionMethod]
     return `This issue is corrected by matched SAP rows (${issue.correctionGroupId}${method ? ` · ${method}` : ''}). See Manually Corrected Issues below and in Correction Center.`
@@ -26,7 +30,7 @@ function defaultResolvedText(issue) {
   return 'This issue is marked corrected.'
 }
 
-export default function IssueDrawer({ issue, open, onClose, correctionGroups = [], onMatchSapRows, resolvedNote = null, children = null }) {
+export default function IssueDrawer({ issue, open, onClose, correctionGroups = [], onMatchSapRows, onNotAnIssue, resolvedNote = null, children = null }) {
   return (
     <div className={`issue-drawer-overlay ${open ? 'open' : ''}`} onClick={onClose}>
       <div
@@ -62,7 +66,8 @@ export default function IssueDrawer({ issue, open, onClose, correctionGroups = [
                     const generalFields = [
                       { label: 'Issue Type',     value: getDisplayIssueType(issue),          mono: false },
                       { label: 'Doc No.',        value: issue.docNo,                         mono: true },
-                      { label: 'Vendor ID',      value: issue.vendorId,                      mono: true },
+                      { label: 'Doc Type',       value: issue.docType || '—',                mono: true },
+                      { label: 'Vendor ID',     value: issue.vendorId,                      mono: true },
                       { label: 'PAN No.',        value: issue.vendorPan || issue.pan || '—', mono: true },
                       { label: 'Section (effective)', value: issue.section,                    mono: true },
                       ...(issue.newSection ? [
@@ -130,7 +135,8 @@ export default function IssueDrawer({ issue, open, onClose, correctionGroups = [
               </div>
 
               <div className="issue-drawer-col issue-drawer-col--divided">
-                {issue.status === 'resolved' && (
+                {/* The Manually Corrected Issues card below already says who resolved it, when and why. */}
+                {issue.status === 'resolved' && correctionGroups.length === 0 && (
                   <div className="corrected-banner">
                     <CheckCheck size={14} />
                     {resolvedNote || defaultResolvedText(issue)}
@@ -139,16 +145,25 @@ export default function IssueDrawer({ issue, open, onClose, correctionGroups = [
                 <div className="issue-drawer-section-title"><Lightbulb size={13} />Recommended Action</div>
                 <div className="issue-drawer-desc" style={{ borderColor: 'var(--color-success-border)', background: 'var(--color-success-bg)' }}>
                   {issue.status === 'resolved' ? (
-                    <em>{resolvedNote ? 'No action needed — the issue was resolved by the entries listed below.' : 'No action needed — the correction is recorded in Manually Corrected Issues (Correction Center).'}</em>
+                    <em>{correctionGroups.length > 0
+                      ? 'No action needed — see Manually Corrected Issues below.'
+                      : resolvedNote ? 'No action needed — the issue was resolved by the entries listed below.' : 'No action needed — the correction is recorded in Manually Corrected Issues (Correction Center).'}</em>
                   ) : getRecommendedAction(issue)}
                 </div>
 
-                {issue.status !== 'resolved' && onMatchSapRows && (
+                {issue.status !== 'resolved' && (onMatchSapRows || onNotAnIssue) && (
                   <div className="issue-correction-actions">
                     {onMatchSapRows && (
                       <button className="issue-correction-secondary" type="button" onClick={() => onMatchSapRows(issue)}>
                         <ClipboardList size={14} />
                         Match SAP Rows
+                      </button>
+                    )}
+                    {onNotAnIssue && (
+                      <button className="issue-correction-secondary issue-correction-secondary--muted" type="button" onClick={() => onNotAnIssue(issue)}
+                        title="The rules raised this wrongly: close it and count the row as passed">
+                        <CircleSlash size={14} />
+                        Not an Issue
                       </button>
                     )}
                   </div>
@@ -164,12 +179,17 @@ export default function IssueDrawer({ issue, open, onClose, correctionGroups = [
                           <span className="issue-correction-badges">
                             <StatusBadge
                               label={CORRECTION_METHOD_LABELS[group.method] || group.method}
-                              tone={group.method === 'FULL_REVERSAL' ? 'warning' : 'success'}
+                              tone={group.method === 'FULL_REVERSAL' ? 'warning' : group.method === 'NOT_AN_ISSUE' ? 'neutral' : 'success'}
                             />
-                            <StatusBadge label={CORRECTION_STATUS_LABELS[group.status] || group.status} tone={correctionStatusTone(group.status)} />
+                            <StatusBadge label={correctionStatusLabel(group)} tone={correctionStatusTone(group.status)} />
                           </span>
                         </div>
                         <div className="issue-correction-entry-list">
+                          {group.method === 'NOT_AN_ISSUE' && (
+                            <div className="issue-correction-entry issue-correction-entry--note">
+                              No SAP rows: the user confirmed the rules raised this wrongly.
+                            </div>
+                          )}
                           {group.entries.map((entry) => (
                             <div className="issue-correction-entry" key={entry.correctionDocumentNumber}>
                               <div>
@@ -180,7 +200,7 @@ export default function IssueDrawer({ issue, open, onClose, correctionGroups = [
                             </div>
                           ))}
                         </div>
-                        {group.expectedTdsAmount != null && (
+                        {group.expectedTdsAmount != null && group.method !== 'NOT_AN_ISSUE' && (
                           <div className={`issue-correction-reconcile ${Math.abs(Number(group.unreconciledAmount) || 0) > RECONCILE_TOLERANCE ? 'issue-correction-reconcile--diff' : ''}`}>
                             TDS {formatCurrency(group.appliedTdsAmount)} {signedCurrency(group.netAmount)} = {formatCurrency(group.correctedTdsAmount)}
                             {' · '}expected {formatCurrency(group.expectedTdsAmount)}
@@ -191,9 +211,11 @@ export default function IssueDrawer({ issue, open, onClose, correctionGroups = [
                         )}
                         <div className="issue-correction-remarks">
                           <strong>{group.createdBy?.name || 'Unknown user'}</strong>
-                          {` · Matched SAP rows on ${formatDate(group.createdAt)}`}
+                          {group.method === 'NOT_AN_ISSUE'
+                            ? ` · Marked not an issue on ${formatDate(group.createdAt)}`
+                            : ` · Matched SAP rows on ${formatDate(group.createdAt)}`}
                           {group.remarks ? ` · ${group.remarks}` : ''}
-                          {group.statusChangedBy ? ` · ${CORRECTION_STATUS_LABELS[group.status] || group.status} by ${group.statusChangedBy.name}${group.statusNote ? `: ${group.statusNote}` : ''}` : ''}
+                          {group.statusChangedBy ? ` · ${correctionStatusLabel(group)} by ${group.statusChangedBy.name}${group.statusNote ? `: ${group.statusNote}` : ''}` : ''}
                         </div>
                       </div>
                     ))}

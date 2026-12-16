@@ -9,9 +9,10 @@ import {
   deriveSectionMonthlyTrend,
   topVendorRows,
 } from '@/utils/liveAnalytics'
-import { getFinancialYear } from '@/utils/utils'
+import { formatDate, getFinancialYear } from '@/utils/utils'
 import {
   findCorrectionForIssue,
+  stripLeadingZeros,
   groupMatchesIssue,
   groupOriginalLine,
   indexCorrectionGroups,
@@ -36,8 +37,73 @@ function stripCorrection(issue) {
   const {
     correctionGroupId, correctionMethod, correctionStatus, isMatchedSapCorrection, ...rest
   } = issue
-  const keptResolution = rest.resolutionType && rest.resolutionType !== 'MANUAL'
+  const keptResolution = rest.resolutionType && !USER_RESOLUTIONS.has(rest.resolutionType)
   return { ...rest, status: keptResolution ? 'resolved' : 'open' }
+}
+
+// Resolutions a user made; each exists only while its correction group is active.
+const USER_RESOLUTIONS = new Set(['MANUAL', 'NOT_AN_ISSUE'])
+
+function notAnIssueNote(group) {
+  const who = group.createdBy?.name || 'a user'
+  const when = group.createdAt ? ` on ${formatDate(group.createdAt)}` : ''
+  return `Not an issue — marked by ${who}${when}: ${group.remarks || 'no reason given'} (${group.groupId})`
+}
+
+// Active "Not an issue" groups: their issues are resolved and a row whose
+// issues are all resolved now counts as passed (as the server does).
+function applyNotAnIssue(state, groups = []) {
+  const byDoc = new Map()
+  groups.filter((group) => group.method === 'NOT_AN_ISSUE' && isActiveCorrection(group)).forEach((group) => {
+    const doc = stripLeadingZeros(group.originalDocumentNumber)
+    if (doc) byDoc.set(doc, [...(byDoc.get(doc) || []), group])
+  })
+  if (!byDoc.size) return false
+  const groupFor = (item) => (byDoc.get(stripLeadingZeros(item?.docNo)) || []).find((group) => groupMatchesIssue(group, item))
+
+  const marked = new Map()  // rowIndex -> severity of the issue marked on it
+  const markedLines = []    // lines of marked issues without a rowIndex (older uploads)
+  state.uploadedIssues = state.uploadedIssues.map((issue) => {
+    const group = groupFor(issue)
+    if (!group) return issue
+    if (issue.rowIndex != null) marked.set(issue.rowIndex, issue.severity)
+    else markedLines.push({ group, severity: issue.severity })
+    return issue.resolutionType === 'NOT_AN_ISSUE'
+      ? issue
+      : { ...issue, status: 'resolved', resolutionType: 'NOT_AN_ISSUE', resolutionNote: notAnIssueNote(group) }
+  })
+  const rows = state.uploadMeta?.validationRows
+  if (!rows) return true
+  const openIssues = state.uploadedIssues.filter((issue) => issue.status !== 'resolved')
+  const openRows = new Set(openIssues.map((issue) => issue.rowIndex).filter((index) => index != null))
+  let changed = false
+  const nextRows = rows.map((row) => {
+    if (row.status !== 'issue') return row
+    let severity
+    let group
+    if (row.rowIndex != null && marked.has(row.rowIndex)) {
+      if (openRows.has(row.rowIndex)) return row
+      severity = marked.get(row.rowIndex)
+      group = groupFor(row)
+    } else {
+      const hit = markedLines.find((line) => sameDocumentLine(groupOriginalLine(line.group), row))
+      if (!hit || openIssues.some((issue) => issue.rowIndex == null && sameDocumentLine(issue, row))) return row
+      severity = hit.severity
+      group = hit.group
+    }
+    if (!group) return row
+    changed = true
+    return {
+      ...row,
+      status: 'passed',
+      originalReason: row.reason,
+      originalSeverity: severity,
+      reason: notAnIssueNote(group),
+      resolutionType: 'NOT_AN_ISSUE',
+    }
+  })
+  if (changed) state.uploadMeta.validationRows = nextRows
+  return true
 }
 
 function applyCorrectionRegisterToIssues(issues = [], correctionGroups = []) {
@@ -61,18 +127,28 @@ function applyCorrectionRegisterToIssues(issues = [], correctionGroups = []) {
 // closed in the upload on screen (issues and their SAP rows).
 function reopenForCorrection(state, group) {
   state.uploadedIssues = state.uploadedIssues.map((issue) => (
-    issue.status === 'resolved' && issue.resolutionType === 'MANUAL' && groupMatchesIssue(group, issue)
+    issue.status === 'resolved' && USER_RESOLUTIONS.has(issue.resolutionType) && groupMatchesIssue(group, issue)
       ? { ...issue, status: 'open', resolutionType: null, resolutionNote: null }
       : issue
   ))
   const rows = state.uploadMeta?.validationRows
   if (!rows) return
   const original = groupOriginalLine(group)
-  state.uploadMeta.validationRows = rows.map((row) => (
-    row.status === 'corrected' && row.resolutionType === 'MANUAL' && sameDocumentLine(original, row)
-      ? { ...row, status: 'issue', reason: row.originalReason || row.reason, resolutionType: null, correctionDocs: null }
-      : row
-  ))
+  state.uploadMeta.validationRows = rows.map((row) => {
+    if (!sameDocumentLine(original, row)) return row
+    const matchedBack = row.status === 'corrected' && row.resolutionType === 'MANUAL'
+    // "Not an issue" moved the row to Passed; undoing it puts the row back under Issues.
+    const notAnIssueBack = row.status === 'passed' && row.resolutionType === 'NOT_AN_ISSUE'
+    if (!matchedBack && !notAnIssueBack) return row
+    const { originalSeverity, ...rest } = row
+    return {
+      ...(notAnIssueBack ? rest : row),
+      status: 'issue',
+      reason: row.originalReason || row.reason,
+      resolutionType: null,
+      correctionDocs: null,
+    }
+  })
 }
 
 function upsertCorrectionGroup(groups = [], group) {
@@ -356,6 +432,7 @@ const issuesSlice = createSlice({
       state.correctionGroups = action.payload || []
       state.correctionGroupsLoaded = true
       state.uploadedIssues = applyCorrectionRegisterToIssues(state.uploadedIssues, state.correctionGroups)
+      applyNotAnIssue(state, state.correctionGroups)
     },
     // A group was saved, undone, approved or rejected (server response).
     correctionGroupUpdated: (state, action) => {
@@ -364,6 +441,11 @@ const issuesSlice = createSlice({
       state.correctionGroups = upsertCorrectionGroup(state.correctionGroups, group)
       if (!isActiveCorrection(group)) reopenForCorrection(state, group)
       state.uploadedIssues = applyCorrectionRegisterToIssues(state.uploadedIssues, state.correctionGroups)
+      if (group.method === 'NOT_AN_ISSUE') {
+        if (isActiveCorrection(group)) applyNotAnIssue(state, [group])
+        // Keep the moved row across a refresh of this browser's copy of the upload.
+        if (state.uploadMeta && !state.uploadMeta.serverOnly) saveLastUpload(state)
+      }
     },
     uploadFailed: (state, action) => {
       state.uploadStatus = 'error'

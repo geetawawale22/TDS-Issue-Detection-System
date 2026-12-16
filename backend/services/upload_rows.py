@@ -217,3 +217,65 @@ def save_upload_rows(db: Session, run_id: int, validation_rows: list[dict[str, A
         insert_rows(db, UploadRow, rows[start:start + 2000])
     db.commit()
     return len(rows)
+
+
+NOT_AN_ISSUE = "NOT_AN_ISSUE"
+
+
+def set_not_an_issue(db: Session, company: str, doc_no: str, issue_key: str, note: str | None) -> int:
+    """Show one issue as "not an issue" in the saved rows of the latest analyses.
+
+    With a ``note`` the issue is marked resolved and its row moves to Passed
+    once no other issue on it is still open; without one (undo) the issue and
+    its row go back to Issues. Returns the number of rows changed. The caller
+    commits.
+    """
+    if not issue_key or not doc_no:
+        return 0
+    rows = db.query(UploadRow).filter(
+        UploadRow.run_id.in_(runs_to_keep(db)),
+        UploadRow.doc_no == doc_no[:50],
+        UploadRow.company_code == (company or "")[:10],
+    ).all()
+    changed = 0
+    for upload_row in rows:
+        try:
+            data = json.loads(upload_row.data)
+        except ValueError:
+            continue
+        issues = data.get("issues") or []
+        if not any(issue.get("issueKey") == issue_key for issue in issues):
+            continue
+        for issue in issues:
+            if issue.get("issueKey") != issue_key:
+                continue
+            if note is not None:
+                issue.update({"status": "resolved", "resolutionType": NOT_AN_ISSUE, "resolutionNote": note})
+            elif issue.get("resolutionType") == NOT_AN_ISSUE:
+                issue.update({"status": "open", "resolutionType": None, "resolutionNote": None})
+        if note is not None:
+            if data.get("status") == "issue" and all(issue.get("status") == "resolved" for issue in issues):
+                first = next(issue for issue in issues if issue.get("issueKey") == issue_key)
+                data.update({
+                    "status": "passed",
+                    "originalReason": data.get("reason"),
+                    "originalSeverity": first.get("severity"),
+                    "reason": note,
+                    "resolutionType": NOT_AN_ISSUE,
+                })
+                upload_row.status = "passed"
+                upload_row.issue_tab = None
+        elif data.get("status") == "passed" and data.get("resolutionType") == NOT_AN_ISSUE:
+            data.update({
+                "status": "issue",
+                "reason": data.get("originalReason") or data.get("reason"),
+                "resolutionType": None,
+            })
+            data.pop("originalReason", None)
+            data.pop("originalSeverity", None)
+            upload_row.status = "issue"
+            upload_row.issue_tab = ISSUE_TAB_BY_CATEGORY.get(data.get("reportCategory"), "other")
+        upload_row.issue_statuses = _keys(issue.get("status") for issue in issues)[:200]
+        upload_row.data = json.dumps(data, default=str)
+        changed += 1
+    return changed

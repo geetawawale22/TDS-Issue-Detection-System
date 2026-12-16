@@ -1,9 +1,16 @@
-import { useEffect, useState } from 'react'
-import { useSelector } from 'react-redux'
+import { useEffect, useMemo, useState } from 'react'
+import { useDispatch, useSelector } from 'react-redux'
 import toast from 'react-hot-toast'
 import { AlertOctagon, AlertTriangle, BadgeCheck, BadgeX, Download, History, IndianRupee, ShieldAlert, Sparkles, Wrench } from 'lucide-react'
 import IssueDrawer from '@/components/Common/IssueDrawer'
 import LinkedCorrectionDocs from '@/components/Common/LinkedCorrectionDocs'
+import MatchSapRowsModal, {
+  correctionEntryPayload, correctionIssuePayload, defaultMatchRole,
+} from '@/components/Common/MatchSapRowsModal'
+import NotAnIssueDialog from '@/components/Common/NotAnIssueDialog'
+import correctionsService from '@/services/correctionsService'
+import { correctionGroupUpdated, selectCorrectionGroups } from '@/redux/slices/issuesSlice'
+import { groupMatchesIssue } from '@/utils/correctionMatching'
 import SearchInput from '@/components/Common/SearchInput'
 import Pagination from '@/components/Common/Pagination'
 import usePager from '@/hooks/usePager'
@@ -23,6 +30,7 @@ const RESOLUTION_LABELS = {
   CORRECTION_POSTED: 'Correction posted',
   NO_LONGER_FLAGGED: 'No longer flagged',
   MANUAL: 'Matched manually',
+  NOT_AN_ISSUE: 'Not an issue',
 }
 
 const RESOLUTION_OPTIONS = [
@@ -64,7 +72,8 @@ function trackingStatusLabel(row) {
 }
 
 /** Extra drawer section: how the issue moved across runs and what corrected it. */
-function TrackingPanel({ row }) {
+// hideNote: the drawer's Manually Corrected Issues card already shows the resolution note.
+function TrackingPanel({ row, hideNote = false }) {
   const fields = [
     ['Tracking Status', trackingStatusLabel(row)],
     ['First Seen', formatDate(row.firstSeenAt)],
@@ -89,7 +98,7 @@ function TrackingPanel({ row }) {
           </div>
         ))}
       </div>
-      {row.resolutionNote && <div className="issue-drawer-desc" style={{ marginTop: 8 }}>{row.resolutionNote}</div>}
+      {row.resolutionNote && !hideNote && <div className="issue-drawer-desc" style={{ marginTop: 8 }}>{row.resolutionNote}</div>}
 
       <LinkedCorrectionDocs
         docs={docs}
@@ -299,6 +308,24 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [reviewRow, setReviewRow] = useState(null)
+  // Line details the issue history does not keep (LDC certificate, WTax type/code,
+  // sections), loaded when Review opens so the drawer matches the Issues tab.
+  const [reviewDetails, setReviewDetails] = useState(null)
+  // Bumped after Match SAP Rows / Not an Issue, so the list and cards reload.
+  const [reloadKey, setReloadKey] = useState(0)
+  const dispatch = useDispatch()
+  const correctionGroups = useSelector(selectCorrectionGroups)
+  // Match SAP Rows: the issue being matched, the search over saved SAP lines and the ticked rows (id -> row).
+  const [matchIssue, setMatchIssue] = useState(null)
+  const [matchMethod, setMatchMethod] = useState('DIFFERENCE_ONLY')
+  const [matchRemarks, setMatchRemarks] = useState('')
+  const [matchSearch, setMatchSearch] = useState('')
+  const [matchResult, setMatchResult] = useState({ items: [], total: 0 })
+  const [matchPicked, setMatchPicked] = useState({})
+  const [matchRoles, setMatchRoles] = useState({})
+  const [matchSaving, setMatchSaving] = useState(false)
+  const [notAnIssueTarget, setNotAnIssueTarget] = useState(null)
+  const [notAnIssueSaving, setNotAnIssueSaving] = useState(false)
   // Company code and financial year picked in the app header.
   const companyCode = useSelector((state) => state.app.selectedCompanyCode) || ''
   const financialYear = useSelector((state) => state.app.financialYear) || ''
@@ -320,7 +347,17 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
       .then((data) => { if (!cancelled) setSummary(data) })
       .catch(() => { if (!cancelled) setSummary(null) })
     return () => { cancelled = true }
-  }, [showCards, refreshKey, companyCode, financialYear, barFilterKey])
+  }, [showCards, refreshKey, reloadKey, companyCode, financialYear, barFilterKey])
+
+  useEffect(() => {
+    setReviewDetails(null)
+    if (!reviewRow?.id) return undefined
+    let cancelled = false
+    issuesService.getTrackedIssueDetails(reviewRow.id)
+      .then((data) => { if (!cancelled) setReviewDetails(data) })
+      .catch(() => { if (!cancelled) setReviewDetails({}) })
+    return () => { cancelled = true }
+  }, [reviewRow?.id])
 
   // Wait for typing to pause before asking the server.
   useEffect(() => {
@@ -352,7 +389,109 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
       .catch((err) => { if (!cancelled) setError(err.message || 'Could not load issue history') })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [status, search, resolutionType, latestRunOnly, seenInRun, cardView, issueTab, showCards, page, pageSize, refreshKey, companyCode, financialYear, barFilterKey])
+  }, [status, search, resolutionType, latestRunOnly, seenInRun, cardView, issueTab, showCards, page, pageSize, refreshKey, reloadKey, companyCode, financialYear, barFilterKey])
+
+  // Match SAP Rows searches the SAP lines saved from every run (the issue may come from an older run).
+  useEffect(() => {
+    if (!matchIssue) return undefined
+    let cancelled = false
+    const timer = setTimeout(() => {
+      issuesService.getMatchRows({ q: matchSearch.trim(), companyCode: matchIssue.companyCode, excludeDoc: matchIssue.docNo })
+        .then((data) => { if (!cancelled) setMatchResult(data) })
+        .catch(() => { if (!cancelled) setMatchResult({ items: [], total: 0 }) })
+    }, 300)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [matchIssue, matchSearch])
+
+  const matchSelectedIds = useMemo(() => new Set(Object.keys(matchPicked)), [matchPicked])
+  // Ticked rows stay listed (and counted) when a new search no longer finds them.
+  const matchRows = useMemo(() => {
+    const shown = new Set(matchResult.items.map((row) => row.id))
+    return [...Object.values(matchPicked).filter((row) => !shown.has(row.id)), ...matchResult.items]
+  }, [matchResult, matchPicked])
+
+  function openSapMatch(issue) {
+    setMatchIssue(issue)
+    setMatchMethod('DIFFERENCE_ONLY')
+    setMatchRemarks('')
+    setMatchSearch(String(issue.vendorId || issue.vendor || issue.docNo || ''))
+    setMatchResult({ items: [], total: 0 })
+    setMatchPicked({})
+    setMatchRoles({})
+  }
+
+  function toggleMatchRow(rowId) {
+    const picked = { ...matchPicked }
+    const roles = { ...matchRoles }
+    if (picked[rowId]) {
+      delete picked[rowId]
+      delete roles[rowId]
+    } else {
+      const row = matchRows.find((candidate) => candidate.id === rowId)
+      if (!row) return
+      roles[rowId] = defaultMatchRole(matchMethod, roles, new Set(Object.keys(picked)))
+      picked[rowId] = row
+    }
+    setMatchPicked(picked)
+    setMatchRoles(roles)
+  }
+
+  // A new method offers different roles: re-assign ticked rows (first one reverses for Full Reversal).
+  function changeMatchMethod(method) {
+    setMatchMethod(method)
+    const roles = {}
+    Object.keys(matchPicked).forEach((id) => {
+      roles[id] = defaultMatchRole(method, roles, new Set(Object.keys(roles)))
+    })
+    setMatchRoles(roles)
+  }
+
+  // After a save the issue is resolved: close the drawer and reload the list and cards.
+  function afterResolved(group) {
+    dispatch(correctionGroupUpdated(group))
+    setReviewRow(null)
+    setReloadKey((key) => key + 1)
+  }
+
+  async function saveSapMatch() {
+    if (!matchIssue || matchSaving || matchSelectedIds.size === 0) return
+    setMatchSaving(true)
+    try {
+      const group = await correctionsService.create({
+        issue: correctionIssuePayload(matchIssue),
+        method: matchMethod,
+        remarks: matchRemarks,
+        entries: Object.values(matchPicked).map((row) => correctionEntryPayload(row, matchRoles[row.id] || defaultMatchRole(matchMethod, {}, new Set()))),
+      })
+      toast.success(`SAP rows matched · ${group.groupId}`)
+      setMatchIssue(null)
+      afterResolved(group)
+    } catch (err) {
+      toast.error(err.message || 'Could not save the matched rows')
+    } finally {
+      setMatchSaving(false)
+    }
+  }
+
+  async function confirmNotAnIssue(reason) {
+    if (!notAnIssueTarget || notAnIssueSaving) return
+    setNotAnIssueSaving(true)
+    try {
+      const group = await correctionsService.markNotAnIssue({ issue: correctionIssuePayload(notAnIssueTarget), reason })
+      toast.success(`Marked as not an issue · ${group.groupId}`)
+      setNotAnIssueTarget(null)
+      afterResolved(group)
+    } catch (err) {
+      toast.error(err.message || 'Could not mark the issue as not an issue')
+    } finally {
+      setNotAnIssueSaving(false)
+    }
+  }
+
+  const reviewGroups = useMemo(
+    () => (reviewRow ? correctionGroups.filter((group) => groupMatchesIssue(group, reviewRow)) : []),
+    [correctionGroups, reviewRow],
+  )
 
   function changeCardView(next) {
     setCardView(next)
@@ -499,7 +638,7 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
           </thead>
           <tbody>
             {result.items.map((row, index) => (
-              <tr key={row.id}>
+              <tr key={row.id} className="data-table-row-clickable" onClick={() => setReviewRow(row)}>
                 <td className="issue-history-muted">{((page - 1) * pageSize + index + 1).toLocaleString()}</td>
                 <td className="issue-history-vendor">{row.vendor}</td>
                 <td className="font-mono issue-history-small">{row.vendorId || '—'}</td>
@@ -531,7 +670,7 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
                   </>
                 ) : null}
                 <td>
-                  <button className="issue-history-review-btn" type="button" onClick={() => setReviewRow(row)}>Review</button>
+                  <button className="issue-history-review-btn" type="button" onClick={(event) => { event.stopPropagation(); setReviewRow(row) }}>Review</button>
                 </td>
               </tr>
             ))}
@@ -565,15 +704,48 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
         open={Boolean(reviewRow)}
         onClose={() => setReviewRow(null)}
         issue={reviewRow ? {
+          ...(reviewDetails || {}),
           ...reviewRow,
           id: `${reviewRow.docNo}${reviewRow.lineItem ? ` · Line ${reviewRow.lineItem}` : ''}`,
           plainEnglish: reviewRow.description,
           severity: reviewRow.severity || 'medium',
         } : null}
         resolvedNote={reviewRow?.status === 'resolved' ? reviewRow.resolutionNote : null}
+        correctionGroups={reviewGroups}
+        onMatchSapRows={reviewRow?.status === 'resolved' ? null : openSapMatch}
+        onNotAnIssue={reviewRow?.status === 'resolved' ? null : setNotAnIssueTarget}
       >
-        {reviewRow && <TrackingPanel row={reviewRow} />}
+        {reviewRow && <TrackingPanel row={reviewRow} hideNote={reviewGroups.length > 0} />}
       </IssueDrawer>
+
+      <MatchSapRowsModal
+        issue={matchIssue}
+        rows={matchRows}
+        matchCount={Math.max(matchResult.total, matchRows.length)}
+        saving={matchSaving}
+        selectedIds={matchSelectedIds}
+        roles={matchRoles}
+        method={matchMethod}
+        remarks={matchRemarks}
+        search={matchSearch}
+        onSearch={setMatchSearch}
+        onToggle={toggleMatchRow}
+        onRoleChange={(rowId, role) => setMatchRoles((prev) => ({ ...prev, [rowId]: role }))}
+        onMethodChange={changeMatchMethod}
+        onRemarksChange={setMatchRemarks}
+        onClose={() => setMatchIssue(null)}
+        onSave={saveSapMatch}
+        subtitle="Resolve issue from saved SAP entries"
+        emptyText="No saved SAP rows match the search."
+      />
+
+      <NotAnIssueDialog
+        key={notAnIssueTarget?.id || 'none'}
+        issue={notAnIssueTarget}
+        saving={notAnIssueSaving}
+        onClose={() => setNotAnIssueTarget(null)}
+        onConfirm={confirmNotAnIssue}
+      />
     </div>
     </>
   )

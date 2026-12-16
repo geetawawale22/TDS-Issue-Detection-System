@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from datetime import date
 from typing import Any, Literal
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from core.dependencies import get_current_user, get_user_company_codes
 from db.database import get_db
-from db.models import RuleRun, TrackedIssue, User
+from db.models import LDCCertificateMaster, LedgerLine, RuleRun, TrackedIssue, User
 from services import run_summary
 from services.issue_tracker import manual_resolve, tracked_issue_to_dict
 from services.ledger_store import NO_SECTION, financial_year_range, refresh_document_state
@@ -487,6 +488,152 @@ def resolve_tracked_issue(
     row = manual_resolve(db, body.issueKey, current_user.id, body.note, body.correctionDocs)
     refresh_document_state(db, row.company_code, row.fiscal_year, row.doc_no)
     return tracked_issue_to_dict(row)
+
+
+def _ledger_line_for(db: Session, row: TrackedIssue) -> LedgerLine | None:
+    """The stored SAP line the issue was raised on. A line with two withholding
+    taxes has two rows: prefer the one whose TDS matches the issue, then the primary."""
+    lines = db.query(LedgerLine).filter(
+        LedgerLine.company_code == (row.company_code or ""),
+        LedgerLine.fiscal_year == (row.fiscal_year or ""),
+        LedgerLine.doc_no == row.doc_no,
+        LedgerLine.line_item == (row.line_item or ""),
+    ).all()
+    if not lines:
+        return None
+    issue_tds = abs(float(row.tds_amount or 0))
+    return min(lines, key=lambda line: (
+        abs(abs(float(line.tds_amount or 0)) - issue_tds) > 0.01,
+        not line.is_primary_entry,
+    ))
+
+
+def _ldc_validity(db: Session, certificate: str, pan: str | None, posting_date: date | None) -> LDCCertificateMaster | None:
+    query = db.query(LDCCertificateMaster).filter(LDCCertificateMaster.certificate_number == certificate)
+    if pan:
+        query = query.filter(LDCCertificateMaster.vendor_pan == pan)
+    rows = query.order_by(LDCCertificateMaster.valid_from.desc()).limit(20).all()
+    if posting_date:
+        covering = [r for r in rows if r.valid_from <= posting_date <= r.valid_to]
+        if covering:
+            return covering[0]
+    return rows[0] if rows else None
+
+
+def _match_row(line: LedgerLine) -> dict[str, Any]:
+    """A saved SAP line as the Match SAP Rows list shows it (like an analysed row)."""
+    base = float(line.base_amount) if line.base_amount is not None else None
+    tds = abs(float(line.tds_amount or 0))
+    rate = round(tds / abs(base) * 100, 4) if base else (float(line.sap_rate) if line.sap_rate is not None else None)
+    return {
+        "id": f"L{line.id}",
+        "docNo": line.doc_no,
+        "companyCode": line.company_code or None,
+        "fiscalYear": line.fiscal_year or None,
+        "lineItem": line.line_item or None,
+        "docType": line.doc_type,
+        "postingDate": line.posting_date.isoformat() if line.posting_date else None,
+        "vendor": line.vendor_name or line.vendor_code,
+        "vendorId": line.vendor_code,
+        "vendorPan": line.vendor_pan,
+        "section": line.section_label or line.section,
+        "baseAmount": base,
+        "appliedRate": rate,
+        "tdsAmount": tds,
+    }
+
+
+@router.get("/match-rows")
+def match_rows(
+    q: str = "",
+    company_code: str = "",
+    exclude_doc: str = "",
+    limit: int = Query(80, ge=1, le=500),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """SAP lines saved from every run, for Match SAP Rows on Open Issues.
+
+    Searched by document no., vendor no., vendor name, PAN or section, newest
+    first. Exact document / vendor / PAN hits come from indexes; only when
+    there are none is the slower "contains" search run.
+    """
+    query = db.query(LedgerLine)
+    if current_user.role != "admin":
+        query = query.filter(LedgerLine.company_code.in_(get_user_company_codes(current_user, db)))
+    if company_code.strip():
+        query = query.filter(LedgerLine.company_code == company_code.strip())
+    if exclude_doc.strip():
+        query = query.filter(LedgerLine.doc_no != exclude_doc.strip())
+    text = q.strip()
+    order = (LedgerLine.posting_date.desc(), LedgerLine.id.desc())
+    if not text:
+        rows = query.order_by(*order).limit(limit).all()
+        return {"items": [_match_row(row) for row in rows], "total": len(rows)}
+
+    exact = query.filter(or_(
+        LedgerLine.doc_no == text, LedgerLine.doc_no == (text.lstrip("0") or text),
+        LedgerLine.vendor_code == text, LedgerLine.vendor_pan == text.upper(),
+    ))
+    total = exact.count()
+    if not total:
+        like = f"%{text.lower()}%"
+        exact = query.filter(or_(
+            LedgerLine.doc_no.like(f"%{text.lstrip('0') or text}%"),
+            func.lower(LedgerLine.vendor_code).like(like), func.lower(LedgerLine.vendor_name).like(like),
+            func.lower(LedgerLine.vendor_pan).like(like), func.lower(LedgerLine.section).like(like),
+            func.lower(LedgerLine.section_label).like(like),
+        ))
+        total = exact.count()
+    rows = exact.order_by(*order).limit(limit).all()
+    return {"items": [_match_row(row) for row in rows], "total": total}
+
+
+@router.get("/{issue_id}/details")
+def tracked_issue_details(
+    issue_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Line details the Review drawer shows on the Issues tab but the issue
+    history does not keep: LDC certificate, exemption and validity, withholding
+    tax type/code, new-law and legacy sections, GL account. Read from the stored
+    SAP line (ledger_lines) and the LDC master."""
+    row = _scoped(db.query(TrackedIssue), current_user, db).filter(TrackedIssue.id == issue_id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Issue not found in the issue history.")
+    line = _ledger_line_for(db, row)
+    if line is None:
+        return {}
+    try:
+        event = json.loads(line.event) if line.event else {}
+    except ValueError:
+        event = {}
+
+    def text(value):
+        value = (str(value).strip() if value is not None else "")
+        return value if value and value != "—" else None
+
+    certificate = text(line.ldc_certificate) or text(event.get("ldcCertificate"))
+    exemption = line.ldc_rate if line.ldc_rate is not None else event.get("ldcRate")
+    details: dict[str, Any] = {
+        "withholdingTaxType": text(line.withholding_tax_type),
+        "withholdingTaxCode": text(line.withholding_tax_code),
+        "newSection": text(event.get("newSection")),
+        "legacySection": text(event.get("legacySection")),
+        "glAccount": text(line.gl_account),
+        "assignmentNumber": text(line.assignment_number),
+        "ldcCertificate": certificate,
+        "ldcExemptionPercent": float(exemption) if exemption is not None else None,
+        "ldcValidFrom": None,
+        "ldcValidTo": None,
+    }
+    if certificate:
+        master = _ldc_validity(db, certificate, text(row.vendor_pan) or text(line.vendor_pan), row.posting_date or line.posting_date)
+        if master is not None:
+            details["ldcValidFrom"] = master.valid_from.isoformat()
+            details["ldcValidTo"] = master.valid_to.isoformat()
+    return details
 
 
 @router.get("/runs")

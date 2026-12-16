@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import {
   Download, FileSearch, SlidersHorizontal, RotateCcw,
-  Activity, AlertOctagon, AlertTriangle, CheckCircle2, CheckCheck, CircleSlash, X,
+  Activity, AlertOctagon, AlertTriangle, CheckCircle2, CheckCheck, CircleSlash,
   BadgeCheck, BadgeX,
 } from 'lucide-react'
 import DataTable from '@/components/Common/DataTable'
@@ -13,11 +13,12 @@ import usePersistedState, { readPersisted, writePersisted } from '@/hooks/usePer
 import StatusBadge, { severityToTone, issueStatusToTone } from '@/components/Common/StatusBadge'
 import IssueDrawer from '@/components/Common/IssueDrawer'
 import LinkedCorrectionDocs from '@/components/Common/LinkedCorrectionDocs'
+import NotAnIssueDialog from '@/components/Common/NotAnIssueDialog'
 import correctionsService from '@/services/correctionsService'
 import { groupMatchesIssue } from '@/utils/correctionMatching'
-import {
-  CORRECTION_ROLE_LABELS, CORRECTION_ROLES_BY_METHOD, RECONCILE_TOLERANCE, correctionEffect, expectedTdsForIssue,
-} from '@/utils/correctionLabels'
+import MatchSapRowsModal, {
+  MATCH_ROW_LIMIT, correctionEntryPayload, correctionIssuePayload, defaultMatchRole, stripLeadingZeros,
+} from '@/components/Common/MatchSapRowsModal'
 import {
   setSearchQuery, setVendorFilter, setSectionFilter, setSeverityFilter,
   setStatusFilter, setIssueTypeFilter, openDrawer, closeDrawer, resetFilters, correctionGroupUpdated,
@@ -204,132 +205,6 @@ function correctionRowAction(row) {
   return row.status === 'passed'
     ? `No action needed. The TDS on this entry matches the expected rate. No TDS issue is recorded for document ${original}.`
     : `No TDS issue is recorded for document ${original}. If this entry cancels it, check whether the TDS deducted on ${original} should be reversed or adjusted.`
-}
-
-function signedAmount(value) {
-  const number = Number(value) || 0
-  if (Math.abs(number) < 0.005) return formatCurrency(0)
-  return `${number < 0 ? '−' : '+'}${formatCurrency(Math.abs(number))}`
-}
-
-function numberOrNull(value) {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isFinite(number) ? number : null
-}
-
-// The match list shows at most this many search hits (selected rows always stay).
-const MATCH_ROW_LIMIT = 80
-
-function stripLeadingZeros(value) {
-  return String(value || '').replace(/^0+(?=\d)/, '')
-}
-
-function MatchSapRowsModal({ issue, rows, matchCount = rows.length, saving = false, selectedIds, roles = {}, method, remarks, search, onSearch, onToggle, onRoleChange, onMethodChange, onRemarksChange, onClose, onSave }) {
-  if (!issue) return null
-  const selectedCount = selectedIds.size
-  const selectedRows = rows.filter((row) => selectedIds.has(row.id))
-  // Live check: TDS applied + what the ticked rows do (by role) against the expected TDS.
-  const appliedTds = Math.abs(Number(issue.tdsAmount) || 0)
-  const expectedTds = expectedTdsForIssue(issue)
-  const selectedEffect = selectedRows.reduce((sum, row) => sum + correctionEffect(roles[row.id], row.tdsAmount), 0)
-  const difference = Number((expectedTds - (appliedTds + selectedEffect)).toFixed(2))
-  const reconciled = Math.abs(difference) <= RECONCILE_TOLERANCE
-  const needsRemark = selectedCount > 0 && !reconciled && !remarks.trim()
-  const roleOptions = CORRECTION_ROLES_BY_METHOD[method] || CORRECTION_ROLES_BY_METHOD.DIFFERENCE_ONLY
-
-  return (
-    <div className="correction-modal-overlay" onClick={onClose}>
-      <div className="correction-modal correction-modal--wide" onClick={(event) => event.stopPropagation()}>
-        <div className="correction-modal-header">
-          <div>
-            <div className="correction-modal-kicker">Match Existing SAP Rows</div>
-            <h2>Resolve issue from uploaded SAP entries</h2>
-            <div className="font-mono correction-modal-doc">Original doc {issue.docNo}</div>
-          </div>
-          <button className="issue-drawer-close" type="button" onClick={onClose}><X size={16} /></button>
-        </div>
-
-        <div className="match-toolbar">
-          <SearchInput
-            wrapperClassName="search-input--fill"
-            value={search}
-            onChange={onSearch}
-            placeholder="Search SAP doc no. / vendor name / vendor no. / PAN / section"
-            aria-label="Search SAP rows by document number or vendor"
-          />
-          <select className="filter-select" value={method} onChange={(event) => onMethodChange(event.target.value)}>
-            <option value="DIFFERENCE_ONLY">Difference only</option>
-            <option value="FULL_REVERSAL">Full reversal and fresh deduction</option>
-          </select>
-        </div>
-
-        <div className="match-summary-strip match-summary-strip--five">
-          <div><span>TDS applied</span><strong>{formatCurrency(appliedTds)}</strong></div>
-          <div><span>Expected TDS</span><strong>{formatCurrency(expectedTds)}</strong></div>
-          <div><span>Needed correction</span><strong>{signedAmount(expectedTds - appliedTds)}</strong></div>
-          <div><span>Selected rows ({selectedCount})</span><strong>{signedAmount(selectedEffect)}</strong></div>
-          <div className={selectedCount === 0 ? '' : reconciled ? 'match-summary--ok' : 'match-summary--diff'}>
-            <span>Difference</span>
-            <strong>{selectedCount === 0 ? '—' : reconciled ? 'Reconciled ✓' : `${difference > 0 ? 'Short' : 'Excess'} ${formatCurrency(Math.abs(difference))}`}</strong>
-          </div>
-        </div>
-
-        <div className="match-row-list">
-          <div className="match-row match-row--head">
-            <span></span>
-            <span>Doc No.</span>
-            <span>Vendor</span>
-            <span>Section</span>
-            <span>Base</span>
-            <span>TDS</span>
-            <span>Date</span>
-            <span>Role</span>
-          </div>
-          {rows.length === 0 ? (
-            <div className="match-empty">No uploaded rows match the search.</div>
-          ) : rows.map((row) => (
-            <label className="match-row" key={row.id}>
-              <input type="checkbox" checked={selectedIds.has(row.id)} onChange={() => onToggle(row.id)} />
-              <span className="font-mono">{row.docNo}</span>
-              <span>{row.vendor || '—'}</span>
-              <span className="font-mono">{row.section || '—'}</span>
-              <span className="font-mono">{formatCurrency(row.baseAmount)}</span>
-              <span className="font-mono">{formatCurrency(row.tdsAmount)}</span>
-              <span>{formatDate(row.postingDate || row.date)}</span>
-              {selectedIds.has(row.id) ? (
-                <select className="filter-select match-role-select" value={roles[row.id] || roleOptions[0]}
-                  aria-label={`Role of SAP row ${row.docNo}`}
-                  onChange={(event) => onRoleChange(row.id, event.target.value)}>
-                  {roleOptions.map((role) => <option key={role} value={role}>{CORRECTION_ROLE_LABELS[role]}</option>)}
-                </select>
-              ) : <span className="match-role-empty">—</span>}
-            </label>
-          ))}
-        </div>
-        {matchCount > MATCH_ROW_LIMIT && (
-          <div className="match-limit-note">
-            Showing the first {MATCH_ROW_LIMIT} of {matchCount.toLocaleString()} matching rows. Narrow the search to find others.
-          </div>
-        )}
-
-        <label className="correction-field">
-          <span>Remarks</span>
-          <textarea value={remarks} onChange={(event) => onRemarksChange(event.target.value)} placeholder="Why these SAP rows resolve the issue" />
-        </label>
-        {needsRemark && (
-          <div className="match-remark-hint">
-            The selected rows leave a difference of {formatCurrency(Math.abs(difference))}. Explain it in Remarks to save, or change the rows / roles.
-          </div>
-        )}
-
-        <div className="correction-modal-actions">
-          <button className="btn btn-outline" type="button" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" type="button" disabled={selectedCount === 0 || saving || needsRemark} onClick={onSave}>{saving ? 'Saving…' : 'Save matched group'}</button>
-        </div>
-      </div>
-    </div>
-  )
 }
 
 function issueRowKey(row) {
@@ -540,6 +415,11 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
   const [matchSearch, setMatchSearch] = useState('')
   const [selectedMatchIds, setSelectedMatchIds] = useState(() => new Set())
   const [matchSaving, setMatchSaving] = useState(false)
+  // "Not an issue": the issue whose reason box is open, and whether it is saving.
+  const [notAnIssueTarget, setNotAnIssueTarget] = useState(null)
+  const [notAnIssueSaving, setNotAnIssueSaving] = useState(false)
+  // Bumped after a save that moves rows on the server, so a large pull's cards and page reload.
+  const [serverRefreshKey, setServerRefreshKey] = useState(0)
   // Role of each ticked row (Reversal / Fresh Deduction / Additional Deduction), chosen by the user.
   const [matchRoles, setMatchRoles] = useState({})
   const activeDocTypeFilter = externalDocTypeFilter ?? docTypeFilter
@@ -619,7 +499,7 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
       .then((data) => { if (!cancelled) setServerSummary(data) })
       .catch((err) => { if (!cancelled) setServerError(err.message || 'Could not load the latest analysis') })
     return () => { cancelled = true }
-  }, [serverMode, serverParamsKey])
+  }, [serverMode, serverParamsKey, serverRefreshKey])
   useEffect(() => {
     if (!serverMode) return undefined
     let cancelled = false
@@ -630,7 +510,7 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
       .catch((err) => { if (!cancelled) setServerError(err.message || 'Could not load the latest analysis') })
       .finally(() => { if (!cancelled) setServerLoading(false) })
     return () => { cancelled = true }
-  }, [serverMode, serverParamsKey, validationView, categoryTab, serverPageNo, serverPageSize])
+  }, [serverMode, serverParamsKey, validationView, categoryTab, serverPageNo, serverPageSize, serverRefreshKey])
   // Issues on the rows shown, so Review opens the same drawer as for a small upload.
   const serverIssuesById = useMemo(() => new Map(
     serverPage.items.flatMap((row) => (row.issues || []).map((issue) => [issue.id, issue])),
@@ -746,13 +626,6 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
     setServerMatchPicked({})
   }
 
-  // Starting role for a newly ticked row; the user can change it in the Role column.
-  function defaultMatchRole(method, roles, selectedIds) {
-    if (method !== 'FULL_REVERSAL') return 'ADDITIONAL_DEDUCTION'
-    const hasReversal = [...selectedIds].some((id) => roles[id] === 'REVERSAL')
-    return hasReversal ? 'FRESH_DEDUCTION' : 'REVERSAL'
-  }
-
   function handleToggleMatchRow(rowId) {
     const next = new Set(selectedMatchIds)
     const roles = { ...matchRoles }
@@ -800,40 +673,10 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
     setMatchSaving(true)
     try {
       const group = await correctionsService.create({
-        issue: {
-          issueKey: issue.issueKey || null,
-          companyCode: issue.companyCode || null,
-          fiscalYear: issue.fiscalYear || null,
-          docNo: String(issue.docNo || ''),
-          lineItem: issue.lineItem || null,
-          category: issue.category || null,
-          vendor: issue.vendor || null,
-          vendorId: issue.vendorId || null,
-          vendorPan: issue.vendorPan || null,
-          section: issue.section || null,
-          baseAmount: numberOrNull(issue.baseAmount),
-          appliedRate: numberOrNull(issue.appliedRate),
-          expectedRate: numberOrNull(issue.expectedRate),
-          tdsAmount: numberOrNull(issue.tdsAmount),
-          taxImpact: numberOrNull(issue.taxImpact),
-        },
+        issue: correctionIssuePayload(issue),
         method: matchMethod,
         remarks: matchRemarks,
-        entries: rows.map((row) => ({
-          role: matchRoles[row.id] || defaultMatchRole(matchMethod, {}, new Set()),
-          docNo: String(row.docNo || ''),
-          companyCode: row.companyCode || null,
-          fiscalYear: row.fiscalYear || null,
-          lineItem: row.lineItem || null,
-          docType: row.docType || null,
-          postingDate: row.postingDate || row.date || null,
-          vendor: row.vendor || null,
-          vendorId: row.vendorId || null,
-          section: row.section || null,
-          baseAmount: numberOrNull(row.baseAmount),
-          appliedRate: numberOrNull(row.appliedRate),
-          tdsAmount: numberOrNull(row.tdsAmount),
-        })),
+        entries: rows.map((row) => correctionEntryPayload(row, matchRoles[row.id] || defaultMatchRole(matchMethod, {}, new Set()))),
       })
       dispatch(correctionGroupUpdated(group))
       toast.success(`SAP rows matched · ${group.groupId}`)
@@ -846,6 +689,29 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
       toast.error(error.message || 'Could not save the matched rows')
     } finally {
       setMatchSaving(false)
+    }
+  }
+
+  // The rules raised the issue wrongly: resolved as Not an Issue, its row moves to Passed.
+  async function handleConfirmNotAnIssue(reason) {
+    const issue = notAnIssueTarget
+    if (!issue || notAnIssueSaving) return
+    setNotAnIssueSaving(true)
+    try {
+      const group = await correctionsService.markNotAnIssue({ issue: correctionIssuePayload(issue), reason })
+      dispatch(correctionGroupUpdated(group))
+      toast.success(`Marked as not an issue · ${group.groupId}`)
+      if (issue.issueKey && !group.issueTracked) {
+        toast('Saved, but this issue is not in the issue history yet. Re-analyse the file to track it.')
+      }
+      setNotAnIssueTarget(null)
+      setReviewValidationRow(null)
+      dispatch(closeDrawer())
+      if (serverMode) setServerRefreshKey((key) => key + 1)
+    } catch (error) {
+      toast.error(error.message || 'Could not mark the issue as not an issue')
+    } finally {
+      setNotAnIssueSaving(false)
     }
   }
 
@@ -866,8 +732,9 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
       : statedRate ?? inferredRate
     const isCorrection = row.rowKind === 'correction'
     const isCorrected = row.status === 'corrected'
+    const isNotAnIssue = row.status === 'passed' && row.resolutionType === 'NOT_AN_ISSUE'
     // A corrected row is a resolved issue: show the issue it had, not 'Corrected'.
-    const issueLabel = isCorrected ? (row.originalReason || 'Corrected') : isCorrection ? correctionRowBadge(row).label : isSkipped ? 'TDS Not Applicable' : isInsufficient ? 'Insufficient Data' : 'Passed Validation'
+    const issueLabel = isCorrected ? (row.originalReason || 'Corrected') : isNotAnIssue ? 'Not an Issue' : isCorrection ? correctionRowBadge(row).label : isSkipped ? 'TDS Not Applicable' : isInsufficient ? 'Insufficient Data' : 'Passed Validation'
     const ldcValidity = ldcValidityByCertificate.get(row.ldcCertificate)
 
     return {
@@ -885,6 +752,8 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
       rowStatus: row.status,
       plainEnglish: isCorrected
         ? `Flagged as ${row.originalReason || 'an issue'}. Now resolved, so no TDS action is pending on this row.`
+        : isNotAnIssue
+        ? `Flagged as ${row.originalReason || 'an issue'}. ${row.reason}`
         : row.reason || (
         isSkipped
           ? 'TDS is not applicable to this row, so it was excluded from TDS validation.'
@@ -894,6 +763,8 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
       ),
       recommendedAction: isCorrected
         ? `No action needed — ${row.reason}${row.originalReason ? ` (was: ${row.originalReason})` : ''} It is listed in Correction Center.`
+        : isNotAnIssue
+        ? 'No action needed — marked as not an issue, so the row counts as passed. It is listed in Correction Center, where it can be undone.'
         : isCorrection
         ? correctionRowAction(row)
         : isSkipped
@@ -1426,6 +1297,7 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
           open={drawerIsOpen}
           correctionGroups={drawerCorrectionGroups}
           onMatchSapRows={reviewValidationRow ? null : handleOpenSapMatch}
+          onNotAnIssue={reviewValidationRow ? null : setNotAnIssueTarget}
           resolvedNote={drawerIssue?.rowStatus === 'corrected' ? drawerIssue.reason : null}
           onClose={() => {
             setReviewValidationRow(null)
@@ -1434,6 +1306,14 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
         >
           {drawerIssue?.rowStatus === 'corrected' && <LinkedCorrectionDocs docs={drawerIssue.correctionDocs || []} emptyText="No SAP document is linked to this resolution." />}
         </IssueDrawer>
+
+        <NotAnIssueDialog
+          key={notAnIssueTarget?.id || 'none'}
+          issue={notAnIssueTarget}
+          saving={notAnIssueSaving}
+          onClose={() => setNotAnIssueTarget(null)}
+          onConfirm={handleConfirmNotAnIssue}
+        />
 
         <MatchSapRowsModal
           issue={matchIssue}

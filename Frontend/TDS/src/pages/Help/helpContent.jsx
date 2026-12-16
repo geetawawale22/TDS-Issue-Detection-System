@@ -108,7 +108,13 @@ export const HELP_SECTIONS = [
         <p>
           Click <em>Review</em> on an issue to see the vendor, section, applied and expected rate and TDS, the tax impact
           and the recommended action. If the correction is already posted in SAP, use <em>Match SAP Rows</em> to link the
-          reversal or extra-deduction documents; the match then goes to Correction Center for approval.
+          reversal or extra-deduction documents; the match then goes to Correction Center for approval. The same buttons
+          are on <em>Open Issues · All Runs</em>, where Match SAP Rows searches the SAP rows of every analysis.
+        </p>
+        <p>
+          If the rules raised something that is not really an issue, use <em>Not an Issue</em> and give the reason. The
+          issue closes at once (no approval), its row moves to <em>Passed</em>, later analyses do not raise it again, and
+          Correction Center records who marked it, when and why. Undo there opens it again.
         </p>
         <h3>Filters</h3>
         <p>Search plus Vendor, Section, Profit Center, Severity, Issue Type, Status and Doc Type, shared by all tabs. <em>Reset</em> clears them.</p>
@@ -152,6 +158,7 @@ export const HELP_SECTIONS = [
           <li><strong>Correction posted</strong>: entries referencing the document (TDS top-up, credit memo, supplementary invoice) bring its TDS within ₹1 of the expected amount. Entries found on different days add up. If some shortfall is left, the issue stays open as partly corrected.</li>
           <li><strong>No longer raised</strong>: a later analysis checked the same line and the rule no longer raises it. If it is raised again, the issue opens again.</li>
           <li><strong>Resolved by hand</strong>: matched with <em>Match SAP Rows</em>. It counts as resolved as soon as the match is saved; Reject or Undo opens it again. A later analysis never opens it again.</li>
+          <li><strong>Not an issue</strong>: a user marked it with <em>Not an Issue</em> and gave a reason. Its row counts as passed; Undo opens it again. A later analysis never opens it again.</li>
         </ul>
         <h3>Correction methods</h3>
         <ul>

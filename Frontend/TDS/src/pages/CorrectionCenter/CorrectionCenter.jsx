@@ -17,7 +17,7 @@ import { loadCorrectionRegister } from '@/redux/correctionRegister'
 import { correctionGroupUpdated, selectCorrectionGroups } from '@/redux/slices/issuesSlice'
 import { stripLeadingZeros } from '@/utils/correctionMatching'
 import {
-  CORRECTION_METHOD_LABELS, CORRECTION_ROLE_LABELS, CORRECTION_STATUS_LABELS, RECONCILE_TOLERANCE, correctionStatusTone,
+  CORRECTION_METHOD_LABELS, CORRECTION_ROLE_LABELS, RECONCILE_TOLERANCE, correctionStatusLabel, correctionStatusTone,
 } from '@/utils/correctionLabels'
 import { downloadCsv } from '@/utils/csvExport'
 import { formatCurrency, formatDate } from '@/utils/utils'
@@ -105,8 +105,11 @@ function ActionDialog({ action, group, busy, onCancel, onConfirm }) {
   const [note, setNote] = useState('')
   if (!action) return null
   const needsReason = action !== 'approve'
+  const notAnIssue = group?.method === 'NOT_AN_ISSUE'
   const copy = {
-    undo: { title: 'Undo this match', button: 'Undo match', hint: 'The issue opens again in TDS Analysis and the issue history. The group stays in the register as Undone.' },
+    undo: notAnIssue
+      ? { title: 'Undo "Not an issue"', button: 'Undo', hint: 'The issue opens again in TDS Analysis and the issue history, and its row moves back from Passed to Issues. The entry stays in the register as Undone.' }
+      : { title: 'Undo this match', button: 'Undo match', hint: 'The issue opens again in TDS Analysis and the issue history. The group stays in the register as Undone.' },
     approve: { title: 'Approve this correction', button: 'Approve', hint: 'Confirms the matched SAP rows correct the issue.' },
     reject: { title: 'Reject this correction', button: 'Reject', hint: 'The issue opens again. The group stays in the register as Rejected.' },
   }[action]
@@ -139,6 +142,7 @@ function ActionDialog({ action, group, busy, onCancel, onConfirm }) {
 }
 
 function GroupDetail({ group, onAction }) {
+  if (group.method === 'NOT_AN_ISSUE') return <NotAnIssueDetail group={group} onAction={onAction} />
   return (
     <div className="manual-correction-detail">
       <table className="audit-subtable">
@@ -188,7 +192,7 @@ function GroupDetail({ group, onAction }) {
         </div>
         {group.statusChangedBy && (
           <div>
-            <strong>{CORRECTION_STATUS_LABELS[group.status] || group.status}</strong> by {group.statusChangedBy.name} on {formatDate(group.statusChangedAt)}
+            <strong>{correctionStatusLabel(group)}</strong> by {group.statusChangedBy.name} on {formatDate(group.statusChangedAt)}
             {group.statusNote ? ` · ${group.statusNote}` : ''}
           </div>
         )}
@@ -204,8 +208,40 @@ function GroupDetail({ group, onAction }) {
             </>
           )}
           {group.canUndo && (
-            <button className="btn btn-outline btn-sm" type="button" onClick={() => onAction('undo', group)}><RotateCcw size={13} />Undo match</button>
+            <button className="btn btn-outline btn-sm" type="button" onClick={() => onAction('undo', group)}>
+              <RotateCcw size={13} />{group.method === 'NOT_AN_ISSUE' ? 'Undo "Not an issue"' : 'Undo match'}
+            </button>
           )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** A "Not an issue" entry: no SAP rows, just who marked it, when and why. */
+function NotAnIssueDetail({ group, onAction }) {
+  return (
+    <div className="manual-correction-detail">
+      <div className="manual-correction-remarks">
+        <div>
+          <strong>Marked not an issue</strong> by {group.createdBy?.name || 'Unknown user'} on {formatDate(group.createdAt)}
+          {group.remarks ? ` · Reason: ${group.remarks}` : ''}
+        </div>
+        {group.statusChangedBy ? (
+          // Undone: the status note is the undo reason.
+          <div>
+            <strong>{correctionStatusLabel(group)}</strong> by {group.statusChangedBy.name} on {formatDate(group.statusChangedAt)}
+            {group.statusNote ? ` · ${group.statusNote}` : ''}
+          </div>
+        ) : (
+          <div>{group.statusNote ? `${group.statusNote} ` : ''}No SAP rows were matched; the row counts as passed.</div>
+        )}
+      </div>
+      {group.canUndo && (
+        <div className="manual-correction-actions">
+          <button className="btn btn-outline btn-sm" type="button" onClick={() => onAction('undo', group)}>
+            <RotateCcw size={13} />Undo "Not an issue"
+          </button>
         </div>
       )}
     </div>
@@ -214,7 +250,7 @@ function GroupDetail({ group, onAction }) {
 
 const EXPORT_COLUMNS = [
   { label: 'Group ID', value: (r) => r.group.groupId },
-  { label: 'Status', value: (r) => CORRECTION_STATUS_LABELS[r.group.status] || r.group.status },
+  { label: 'Status', value: (r) => correctionStatusLabel(r.group) },
   { label: 'Method', value: (r) => CORRECTION_METHOD_LABELS[r.group.method] || r.group.method },
   { label: 'Company Code', value: (r) => r.group.companyCode || '' },
   { label: 'Fiscal Year', value: (r) => r.group.fiscalYear || '' },
@@ -297,7 +333,11 @@ export default function CorrectionCenter() {
       const updated = await call(dialog.group.id, note)
       dispatch(correctionGroupUpdated(updated))
       setHistoryKey((key) => key + 1)
-      const done = { undo: 'Match undone', approve: 'Correction approved', reject: 'Correction rejected' }[dialog.action]
+      const done = {
+        undo: dialog.group.method === 'NOT_AN_ISSUE' ? '"Not an issue" undone' : 'Match undone',
+        approve: 'Correction approved',
+        reject: 'Correction rejected',
+      }[dialog.action]
       toast.success(updated.issueReopened ? `${done} · issue reopened` : done)
       setDialog(null)
     } catch (error) {
@@ -341,7 +381,7 @@ export default function CorrectionCenter() {
       </div>
     )},
     { key: 'status', header: 'Status', render: (r) => (
-      <StatusBadge label={CORRECTION_STATUS_LABELS[r.status] || r.status} tone={correctionStatusTone(r.status)} />
+      <StatusBadge label={correctionStatusLabel(r)} tone={correctionStatusTone(r.status)} />
     )},
   ]
 

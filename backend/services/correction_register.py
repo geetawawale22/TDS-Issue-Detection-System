@@ -10,6 +10,10 @@ and lists the SAP rows that correct it, each with a role:
 TDS amounts arrive unsigned (see sap_translator), so the role gives the sign.
 Saving a group resolves the tracked issue (MANUAL); undoing or rejecting it
 puts the tracked issue back the way it was before.
+
+A NOT_AN_ISSUE group has no SAP rows: a user confirmed the rules raised the
+issue wrongly. It takes effect at once (no approval), resolves the tracked
+issue as NOT_AN_ISSUE, and moves the line to Passed in the latest analysis.
 """
 
 from __future__ import annotations
@@ -23,11 +27,13 @@ from sqlalchemy import false, or_
 from sqlalchemy.orm import Session, selectinload
 
 from db.models import CorrectionEntry, CorrectionGroup, TrackedIssue, User
-from services.issue_tracker import manual_resolve
+from services.issue_tracker import USER_RESOLUTIONS, manual_resolve
 from services.ledger_store import refresh_document_state
+from services.upload_rows import set_not_an_issue
 
 
 METHODS = ("DIFFERENCE_ONLY", "FULL_REVERSAL")
+NOT_AN_ISSUE = "NOT_AN_ISSUE"
 ROLE_SIGN = {"REVERSAL": -1, "FRESH_DEDUCTION": 1, "ADDITIONAL_DEDUCTION": 1}
 ACTIVE_STATUSES = ("matched_in_sap", "approved")
 # A difference up to this many rupees counts as reconciled (rounding in SAP).
@@ -191,7 +197,7 @@ def _restore_issue(row: TrackedIssue, snapshot: str | None) -> None:
         state = json.loads(snapshot) if snapshot else None
     except ValueError:
         state = None
-    if not state or state.get("status") == "resolved" and state.get("resolution_type") == "MANUAL":
+    if not state or state.get("status") == "resolved" and state.get("resolution_type") in USER_RESOLUTIONS:
         # Nothing usable saved: reopen plainly; the next run re-checks it.
         state = {"status": "open"}
     row.status = state.get("status") or "open"
@@ -314,6 +320,84 @@ def create_group(
     return group
 
 
+def _user_name(user: User) -> str:
+    return user.full_name or user.email or "Unknown user"
+
+
+def mark_not_an_issue(
+    db: Session,
+    user: User,
+    issue: dict[str, Any],
+    reason: str | None,
+    tracked_issue: TrackedIssue | None,
+) -> CorrectionGroup:
+    """Record that the rules raised this issue wrongly; it counts as passed from now on."""
+    reason = _text(reason)
+    if not reason:
+        raise CorrectionError("Give a reason why this is not an issue.")
+    doc_no = _clean(issue.get("docNo"))
+    if not doc_no:
+        raise CorrectionError("The issue has no document number.")
+    existing = active_group_for_issue(db, issue)
+    if existing is not None:
+        raise CorrectionError(
+            f"This issue already has correction {existing.group_code}. Undo it first in Correction Center.",
+            status_code=409,
+        )
+
+    applied = round(abs(_number(issue.get("tdsAmount")) or 0), 2)
+    base = _number(issue.get("baseAmount"))
+    applied_rate = _number(issue.get("appliedRate"))
+    expected_rate = _number(issue.get("expectedRate"))
+    flagged_tds = expected_tds_for(base, expected_rate, applied, _number(issue.get("taxImpact")))
+    now = datetime.now(timezone.utc)
+    category = _text(issue.get("category"))[:150] or None
+    group = CorrectionGroup(
+        issue_key=_text(issue.get("issueKey")) or None,
+        company_code=_clean(issue.get("companyCode")),
+        fiscal_year=_clean(issue.get("fiscalYear")),
+        original_doc_no=doc_no,
+        original_line_item=_clean(issue.get("lineItem")),
+        category=category,
+        vendor_code=_clean(issue.get("vendorId")) or None,
+        vendor_name=_clean(issue.get("vendor")) or None,
+        vendor_pan=_clean(issue.get("vendorPan")) or None,
+        section=_clean(issue.get("section")) or None,
+        base_amount=base,
+        applied_rate=applied_rate,
+        # Not an issue: the TDS as posted is the right amount, so nothing is left to reconcile.
+        expected_rate=applied_rate,
+        applied_tds=applied,
+        expected_tds=applied,
+        method=NOT_AN_ISSUE,
+        status="approved",
+        remarks=reason,
+        created_by=user.id,
+        created_at=now,
+        status_note=(
+            f"Flagged as {category or 'an issue'}"
+            + (f"; the rules expected {expected_rate:g}% (₹{flagged_tds:,.2f})" if expected_rate is not None else "")
+            + f" against ₹{applied:,.2f} deducted."
+        ),
+    )
+    db.add(group)
+    db.flush()
+    group.group_code = f"CG-{group.id:05d}"
+
+    if tracked_issue is not None:
+        if not group.company_code:
+            group.company_code = tracked_issue.company_code or ""
+        group.previous_issue_state = _snapshot_issue(tracked_issue)
+        note = f"Not an issue — marked by {_user_name(user)} on {now:%d-%m-%Y}: {reason} ({group.group_code})"
+        set_not_an_issue(db, tracked_issue.company_code, tracked_issue.doc_no, tracked_issue.issue_key, note)
+        manual_resolve(db, tracked_issue.issue_key, user.id, note, None, resolution_type=NOT_AN_ISSUE)  # commits
+        refresh_document_state(db, tracked_issue.company_code, tracked_issue.fiscal_year, tracked_issue.doc_no)
+    else:
+        db.commit()
+    db.refresh(group)
+    return group
+
+
 # ── status changes ───────────────────────────────────────────
 
 def _reopen_tracked_issue(db: Session, group: CorrectionGroup) -> bool:
@@ -328,10 +412,12 @@ def _reopen_tracked_issue(db: Session, group: CorrectionGroup) -> bool:
     if other is not None:
         return False
     row = db.query(TrackedIssue).filter(TrackedIssue.issue_key == group.issue_key).first()
-    # Only a manual resolution belongs to this group; leave any other outcome alone.
-    if row is None or row.status != "resolved" or row.resolution_type != "MANUAL":
+    # Only a resolution a user made belongs to this group; leave any other outcome alone.
+    if row is None or row.status != "resolved" or row.resolution_type not in USER_RESOLUTIONS:
         return False
     _restore_issue(row, group.previous_issue_state)
+    if group.method == NOT_AN_ISSUE:
+        set_not_an_issue(db, row.company_code, row.doc_no, row.issue_key, None)
     return True
 
 
@@ -356,7 +442,8 @@ def undo_group(db: Session, user: User, group: CorrectionGroup, reason: str | No
     if user.role != "admin":
         if group.created_by != user.id:
             raise CorrectionError("Only the user who made this match, or an admin, can undo it.", status_code=403)
-        if group.status == "approved":
+        # "Not an issue" is approved the moment it is saved; its maker may still undo it.
+        if group.status == "approved" and group.method != NOT_AN_ISSUE:
             raise CorrectionError("This correction is approved; ask an admin to undo it.", status_code=403)
     if not _text(reason):
         raise CorrectionError("Give a reason for undoing the match.")
@@ -510,7 +597,7 @@ def allowed_actions(group: CorrectionGroup, viewer: User | None) -> dict[str, bo
     is_admin = viewer.role == "admin"
     is_maker = group.created_by == viewer.id
     return {
-        "canUndo": active and (is_admin or (is_maker and group.status != "approved")),
+        "canUndo": active and (is_admin or (is_maker and (group.status != "approved" or group.method == NOT_AN_ISSUE))),
         "canReview": is_admin and not is_maker and group.status == "matched_in_sap",
     }
 

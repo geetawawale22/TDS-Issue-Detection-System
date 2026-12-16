@@ -334,6 +334,9 @@ def _apply_corrections(
 
 
 _STICKY_RESOLUTIONS = {"REVERSED", "CORRECTION_POSTED"}
+# Resolutions a user made (Match SAP Rows, Not an Issue): later runs keep them
+# until the user undoes them in Correction Center.
+USER_RESOLUTIONS = ("MANUAL", "NOT_AN_ISSUE")
 
 
 def _keeps_earlier_resolution(previous: dict[str, Any]) -> bool:
@@ -608,12 +611,12 @@ def track_rule_run(
             continue
 
         counts["recurring"] += 1
-        if previous["status"] == "resolved" and previous["resolution_type"] == "MANUAL":
+        if previous["status"] == "resolved" and previous["resolution_type"] in USER_RESOLUTIONS:
             annotations[key] = {
                 "trackingStatus": "recurring",
                 "firstSeenAt": previous["first_seen_at"].isoformat() if previous["first_seen_at"] else None,
                 "status": "resolved",
-                "resolutionType": "MANUAL",
+                "resolutionType": previous["resolution_type"],
                 "resolutionNote": previous["resolution_note"],
             }
             continue
@@ -736,12 +739,15 @@ def track_rule_run(
     }
 
 
-def manual_resolve(db: Session, issue_key: str, user_id: int | None, note: str | None, docs: list[dict[str, Any]] | None) -> TrackedIssue | None:
+def manual_resolve(
+    db: Session, issue_key: str, user_id: int | None, note: str | None, docs: list[dict[str, Any]] | None,
+    resolution_type: str = "MANUAL",
+) -> TrackedIssue | None:
     row = db.query(TrackedIssue).filter(TrackedIssue.issue_key == issue_key).first()
     if row is None:
         return None
     row.status = "resolved"
-    row.resolution_type = "MANUAL"
+    row.resolution_type = resolution_type
     row.resolution_note = (note or "").strip() or "Resolved manually from Match SAP Rows."
     row.correction_docs = json.dumps(docs) if docs else row.correction_docs
     row.resolved_at = datetime.now(timezone.utc)

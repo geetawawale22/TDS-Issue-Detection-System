@@ -14,6 +14,12 @@ const correctionsService = {
     return data
   },
 
+  /** The rules raised this issue wrongly: resolve it as Not an Issue (takes effect at once). */
+  async markNotAnIssue({ issue, reason }) {
+    const { data } = await api.post('/corrections/not-an-issue', { issue, reason })
+    return data
+  },
+
   async undo(groupId, note) {
     const { data } = await api.post(`/corrections/${groupId}/undo`, { note })
     return data
