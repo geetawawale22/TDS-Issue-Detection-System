@@ -163,7 +163,10 @@ def forgot_password(request: ForgotPasswordRequest, db: Session = Depends(get_db
     user = db.query(User).filter(
         func.lower(User.email) == str(request.email).lower()
     ).first()
-    if user and user.is_active:
+    # Active but no password yet (an admin clicked Activate before the invite
+    # was used): there is no password to reset, so the invite branch below
+    # sends a fresh set-password link instead.
+    if user and user.is_active and user.hashed_password is not None:
         logger.info("Password reset requested for active user_id=%s", user.id)
         token = create_password_reset_token(user.id, user.hashed_password)
         try:

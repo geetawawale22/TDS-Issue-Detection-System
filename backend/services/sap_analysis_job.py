@@ -455,6 +455,59 @@ def export_csv(
     return csv_path, written, job.warning
 
 
+def find_duplicate_rows(
+    table: str, other_conditions: str, workdir: str, allowed_codes: list[str] | None = None,
+) -> dict[str, Any]:
+    """Rows that are identical in every field to another row, across every
+    row matching the filters (Settings -> SAP Data API "Duplicate rows" when
+    the preview has more than one page).
+
+    Fetched like "Download all" (_fetch_pages), so a real row arrives once and
+    two copies of a row are both seen. Pass 1 writes the pages to disk and
+    counts a 16-byte digest per row; pass 2 keeps only rows whose digest came
+    more than once, copies of one row next to each other, groups in the order
+    they first arrived. Returns {"items": [{"row", "copies"}], "scannedRows",
+    "groups", "warning"}.
+    """
+    job = AnalysisJob(
+        id=uuid4().hex, user_id=0, table=table, other_conditions=other_conditions,
+        company_code="", include_informational=False,
+    )
+    digest = sap_data_api.RowDeduplicator._digest
+    pages_path = os.path.join(workdir, "pages.pkl")
+    counts: dict[bytes, int] = defaultdict(int)
+    scanned = 0
+    try:
+        with open(pages_path, "wb") as out:
+            for rows in _fetch_pages(job):
+                if allowed_codes is not None:
+                    rows = sap_data_api.rows_in_companies(rows, allowed_codes)
+                scanned += len(rows)
+                for row in rows:
+                    counts[digest(row)] += 1
+                pickle.dump(rows, out, protocol=pickle.HIGHEST_PROTOCOL)
+    except _JobError as exc:
+        raise SapDataApiError(str(exc), 422) from exc
+
+    groups: dict[bytes, list[dict[str, Any]]] = {}
+    for rows in _read_pages(pages_path):
+        for row in rows:
+            key = digest(row)
+            if counts[key] > 1:
+                groups.setdefault(key, []).append(row)
+    os.remove(pages_path)
+
+    warning = job.warning
+    if job.duplicate_rows:
+        # Page-by-page fallback: a repeat there may be paging overlap, so it was dropped.
+        warning = " ".join(filter(None, [warning, (
+            f"{job.duplicate_rows:,} rows came twice while paging through SAP and could not be told apart "
+            "from real duplicate rows, so they are not counted here."
+        )]))
+    items = [{"row": row, "copies": len(copies)} for copies in groups.values() for row in copies]
+    return {"items": items, "scannedRows": scanned, "groups": len(groups), "warning": warning}
+
+
 def _is_whole(page) -> bool:
     """True when this page holds every row its query matches."""
     total = sap_data_api._total(page.meta)

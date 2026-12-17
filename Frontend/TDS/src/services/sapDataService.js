@@ -38,6 +38,22 @@ export async function exportSapTableCsv({ table, otherConditions = '' }) {
   }
 }
 
+/**
+ * One page of the rows identical in every column to another row, among every
+ * row matching the filters (not just the preview page). The server caches the
+ * scan per query; `refresh` pulls from SAP again.
+ */
+export async function findSapDuplicateRows({ table, otherConditions = '', pageNo = 1, pageSize = 500, refresh = false }) {
+  const response = await api.post('/sap-data/duplicates', {
+    table,
+    other_conditions: otherConditions,
+    page_no: pageNo,
+    page_size: pageSize,
+    refresh,
+  }, { timeout: LONG_TIMEOUT })
+  return response.data
+}
+
 /** Save every exemption row matching the filters into LDC Master (same as the certificate upload). */
 export async function importLdcFromSap({ table, otherConditions = '', companyCode = '' }) {
   const response = await api.post('/sap-data/import-ldc', {

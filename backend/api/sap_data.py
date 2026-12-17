@@ -5,7 +5,8 @@ limited to the user's company codes (an admin's: the configured ones), both in
 the condition sent to SAP and by checking every returned row. Accountants may
 only read those two views; an admin may also preview any other view, unlimited.
 
-/query previews one page; /export downloads every matching row as CSV. /analyse runs the TDS analysis on every matching
+/query previews one page; /export downloads every matching row as CSV;
+/duplicates lists the rows repeated in full across every matching row. /analyse runs the TDS analysis on every matching
 vendor line item, exactly like an Excel upload (the run is saved, so every
 page shows it), and /import-ldc saves exemption rows into LDC Master like the
 certificate upload. See services/sap_data_api.py.
@@ -15,6 +16,8 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+import threading
+import time
 from typing import Any
 
 import pandas as pd
@@ -165,6 +168,74 @@ def export_rows(request: ExportRequest, current_user: User = Depends(get_current
         headers=headers,
         background=BackgroundTask(shutil.rmtree, workdir, ignore_errors=True),
     )
+
+
+class DuplicatesRequest(BaseModel):
+    table: str = Field(..., min_length=1, max_length=60, pattern=TABLE_PATTERN)
+    other_conditions: str = Field("", max_length=CONDITIONS_MAX)
+    page_no: int = Field(1, ge=1)
+    page_size: int = Field(500, ge=1, le=MAX_PAGE_SIZE)
+    # True on a new preview: pull from SAP again instead of the cached result.
+    refresh: bool = False
+
+
+# Duplicate scans by (user, table, conditions): paging through the duplicate
+# rows does not pull every row from SAP again. Per backend process.
+_DUPLICATES_TTL_SECONDS = 10 * 60
+_DUPLICATES_MAX_ENTRIES = 8
+_duplicates_cache: dict[tuple[int, str, str], tuple[float, dict[str, Any]]] = {}
+_duplicates_lock = threading.Lock()
+
+
+def _cached_duplicates(key: tuple[int, str, str]) -> dict[str, Any] | None:
+    with _duplicates_lock:
+        entry = _duplicates_cache.get(key)
+        if entry and time.monotonic() - entry[0] < _DUPLICATES_TTL_SECONDS:
+            return entry[1]
+        _duplicates_cache.pop(key, None)
+        return None
+
+
+def _cache_duplicates(key: tuple[int, str, str], found: dict[str, Any]) -> None:
+    with _duplicates_lock:
+        _duplicates_cache[key] = (time.monotonic(), found)
+        while len(_duplicates_cache) > _DUPLICATES_MAX_ENTRIES:
+            _duplicates_cache.pop(min(_duplicates_cache, key=lambda k: _duplicates_cache[k][0]))
+
+
+@router.post("/duplicates")
+def duplicate_rows(
+    request: DuplicatesRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """One page of the rows identical in every column to another row, among
+    every row matching the filters (not just one preview page)."""
+    table = request.table.strip()
+    codes = _company_scope(current_user, db, table)
+    conditions = _conditions(request.other_conditions, codes)
+    key = (current_user.id, table, conditions)
+    found = None if request.refresh else _cached_duplicates(key)
+    if found is None:
+        workdir = tempfile.mkdtemp(prefix="tds-sap-duplicates-")
+        try:
+            found = sap_analysis_job.find_duplicate_rows(table, conditions, workdir, codes)
+        except SapDataApiError as exc:
+            code = status.HTTP_422_UNPROCESSABLE_ENTITY if exc.status_code == 422 else status.HTTP_502_BAD_GATEWAY
+            raise HTTPException(status_code=code, detail=exc.message) from exc
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+        _cache_duplicates(key, found)
+    items = found["items"]
+    start = (request.page_no - 1) * request.page_size
+    return {
+        "table": table,
+        "pageNo": request.page_no,
+        "pageSize": request.page_size,
+        "total": len(items),
+        "groups": found["groups"],
+        "scannedRows": found["scannedRows"],
+        "items": items[start:start + request.page_size],
+        "warning": found["warning"],
+    }
 
 
 @router.post("/analyse")

@@ -31,11 +31,20 @@ export default function Settings() {
   const TABS = isAdmin ? ALL_TABS : ALL_TABS.filter((t) => t.id === 'sapApi')
 
   // A link can open a tab directly, e.g. /settings?tab=sapApi from TDS Analysis.
-  const [searchParams] = useSearchParams()
+  // Picking a tab writes it to the URL too, so a refresh stays on that tab.
+  const [searchParams, setSearchParams] = useSearchParams()
   const requestedTab = searchParams.get('tab')
-  const [activeTab, setActiveTab] = useState(
+  const [activeTab, setActiveTabState] = useState(
     TABS.some((t) => t.id === requestedTab) ? requestedTab : (isAdmin ? 'users' : 'sapApi'),
   )
+  const setActiveTab = (id) => {
+    setActiveTabState(id)
+    setSearchParams((params) => {
+      const next = new URLSearchParams(params)
+      next.set('tab', id)
+      return next
+    }, { replace: true })
+  }
 
   // --- Real backend-driven user management state ---
   const [users, setUsers] = useState([])

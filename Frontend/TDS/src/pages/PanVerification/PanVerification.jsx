@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import usePersistedState from '@/hooks/usePersistedState'
 import Breadcrumb from '@/components/Common/Breadcrumb'
-import { shallowEqual, useSelector } from 'react-redux'
+import { useSelector } from 'react-redux'
 import toast from 'react-hot-toast'
 import {
   AlertTriangle, IdCard, RefreshCw, Search, ShieldCheck, ShieldX, HelpCircle,
@@ -9,7 +9,6 @@ import {
 import DataTable from '@/components/Common/DataTable'
 import StatusBadge from '@/components/Common/StatusBadge'
 import { useAuth } from '@/context/AuthContext'
-import { selectActiveValidationRows } from '@/redux/slices/issuesSlice'
 import {
   fetchPanStatuses, fetchPanVerificationConfig, fetchVendorPans, overridePanStatus, verifyPans,
 } from '@/services/panService'
@@ -42,42 +41,6 @@ const QUICK_FILTERS = {
   unverified: { label: 'Not Verified Yet',     match: (s) => s === 'NOT_VERIFIED' || s === 'NOT_CHECKED' || s === 'ERROR' },
 }
 
-function cleanPan(value) {
-  const pan = String(value || '').trim().toUpperCase()
-  return pan === '—' ? '' : pan
-}
-
-// One row per vendor PAN in the uploaded data. Rows without a PAN are kept
-// per vendor code, since 206AA applies to them as well.
-function buildPanRows(validationRows) {
-  const byKey = new Map()
-  validationRows.forEach((row) => {
-    const pan = cleanPan(row.vendorPan)
-    const key = pan || `missing:${row.vendorId || row.vendor}`
-    let entry = byKey.get(key)
-    if (!entry) {
-      entry = {
-        id: key, pan, vendors: new Set(), vendorCodes: new Set(), sections: new Set(),
-        transactions: 0, baseAmount: 0, tdsAmount: 0,
-      }
-      byKey.set(key, entry)
-    }
-    if (row.vendor) entry.vendors.add(row.vendor)
-    if (row.vendorId && row.vendorId !== '—') entry.vendorCodes.add(row.vendorId)
-    if (row.section && row.section !== '—') entry.sections.add(String(row.section).toUpperCase())
-    entry.transactions += 1
-    entry.baseAmount += Number(row.baseAmount) || 0
-    entry.tdsAmount += Number(row.tdsAmount) || 0
-  })
-  return [...byKey.values()].map((entry) => ({
-    ...entry,
-    vendor: [...entry.vendors][0] || 'Unknown vendor',
-    vendors: [...entry.vendors],
-    vendorCodes: [...entry.vendorCodes],
-    sections: [...entry.sections],
-  }))
-}
-
 function rowStatus(row, statusByPan) {
   if (!row.pan) return 'MISSING'
   if (!PAN_RE.test(row.pan)) return 'INVALID_FORMAT'
@@ -94,13 +57,8 @@ function rate206AA(sections) {
 }
 
 export default function PanVerification() {
-  // The selector builds a new array each call; shallowEqual keeps the same
-  // reference while the rows are unchanged, so the memos below stay stable.
-  const validationRows = useSelector(selectActiveValidationRows, shallowEqual)
-  const hasUpload = useSelector((state) => Boolean(state.issues.uploadMeta))
-  // A large SAP pull (or the nightly sync) leaves no rows in the browser:
-  // the PANs then come from the lines saved on the server (every run).
-  const hasBrowserRows = useSelector((state) => Boolean(state.issues.uploadMeta?.validationRows?.length))
+  // The PANs always come from the lines saved on the server (every run, the
+  // selected Company/FY), whoever opens the page and whatever the last pull's size.
   const selectedCompanyCode = useSelector((state) => state.app.selectedCompanyCode)
   const financialYear = useSelector((state) => state.app.financialYear)
   const [serverRows, setServerRows] = useState([])
@@ -116,7 +74,6 @@ export default function PanVerification() {
   const [busyPan, setBusyPan] = useState(null)
 
   useEffect(() => {
-    if (hasBrowserRows) return undefined
     let isMounted = true
     setServerLoading(true)
     fetchVendorPans({ companyCode: selectedCompanyCode || '', financialYear: financialYear || '' })
@@ -127,12 +84,9 @@ export default function PanVerification() {
       })
       .finally(() => { if (isMounted) setServerLoading(false) })
     return () => { isMounted = false }
-  }, [hasBrowserRows, selectedCompanyCode, financialYear])
+  }, [selectedCompanyCode, financialYear])
 
-  const panRows = useMemo(
-    () => (hasBrowserRows ? buildPanRows(validationRows) : serverRows),
-    [hasBrowserRows, validationRows, serverRows],
-  )
+  const panRows = serverRows
   const checkablePans = useMemo(
     () => panRows.map((row) => row.pan).filter((pan) => PAN_RE.test(pan)),
     [panRows],
@@ -387,7 +341,7 @@ export default function PanVerification() {
             <div className="data-table-empty">
               {serverLoading
                 ? 'Loading vendor PANs…'
-                : hasUpload || serverRows.length
+                : serverRows.length
                   ? 'No PANs match this view for the selected Company/FY'
                   : 'No vendor PANs saved for the selected Company/FY. Run a TDS analysis (Settings → SAP Data API) to list them'}
             </div>

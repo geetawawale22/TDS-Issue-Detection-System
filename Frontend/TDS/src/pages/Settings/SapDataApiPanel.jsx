@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
@@ -7,7 +7,7 @@ import {
   FileText, Loader2, Plus, RotateCcw, Search, ShieldCheck, Square, Table2, X, Zap,
 } from 'lucide-react'
 import {
-  exportSapTableCsv, fetchSapDataConfig, getLatestSapAnalysisJob, importLdcFromSap, querySapTable,
+  exportSapTableCsv, fetchSapDataConfig, findSapDuplicateRows, getLatestSapAnalysisJob, importLdcFromSap, querySapTable,
 } from '@/services/sapDataService'
 import {
   ACTIVE_STATUSES, startSapAnalysis, stopSapAnalysis, subscribeSapAnalysisJob,
@@ -332,8 +332,9 @@ export default function SapDataApiPanel() {
   const conditions = buildConditions({ table, companyCode, filters, knownFields })
   const columns = useMemo(() => fieldNames(result?.rows || []), [result])
   // Search over all the rows the filters match (run by the API, paged like the
-  // preview). The "Duplicate rows" tab shows rows on the page shown that
-  // repeat another row in full, copies side by side.
+  // preview). The "Duplicate rows" tab shows rows that repeat another row in
+  // full, copies side by side: worked out here when the page shown holds every
+  // row, else by the server over every row of the filters (dups below).
   const [rowSearch, setRowSearch] = useState('')
   const [searchColumn, setSearchColumn] = useState('') // '' = every column
   const [rowsTab, setRowsTab] = useState('all') // 'all' | 'duplicates'
@@ -351,7 +352,14 @@ export default function SapDataApiPanel() {
     items.forEach((item) => { if (!firstSeen.has(item.key)) firstSeen.set(item.key, item.index) })
     return items.sort((a, b) => firstSeen.get(a.key) - firstSeen.get(b.key) || a.index - b.index)
   }, [indexedRows])
-  const shownRows = rowsTab === 'duplicates' ? duplicateItems : indexedRows
+  // Duplicates over every row of the previewed filters, from the server:
+  // { key, loading, error, data } for the query `key` (table + conditions).
+  const [dups, setDups] = useState(null)
+  // Set by a new Preview, so the next duplicate check pulls from SAP again
+  // instead of the server's cached scan of the same filters.
+  const freshDupScan = useRef(false)
+  const dupKey = lastQuery ? `${lastQuery.table}\n${lastQuery.otherConditions || ''}` : ''
+  const dupsNow = dups && dups.key === dupKey ? dups : null
   const total = totalFromMeta(result?.meta)
   const ready = Boolean(config?.configured && tableName) && !busy
   const canProcess = ready && !(spec?.action === 'analyse' && jobRunning)
@@ -430,6 +438,8 @@ export default function SapDataApiPanel() {
     const otherConditions = await conditionsForQuery()
     // A new preview starts without a search; its filters are what a search narrows.
     setRowSearch('')
+    freshDupScan.current = true
+    setDups(null)
     fetchPage({ table: tableName, pageNo: 1, pageSize, otherConditions, baseConditions: otherConditions, search: '' })
   }
 
@@ -553,6 +563,52 @@ export default function SapDataApiPanel() {
 
   const firstRow = result ? (result.pageNo - 1) * result.pageSize + 1 : 0
   const hasNextPage = result && (total !== null ? firstRow - 1 + result.rowCount < total : result.rowCount === result.pageSize)
+  // The page shown holds every row of the filters: duplicates are found here.
+  const wholeShown = Boolean(result && result.pageNo === 1 && !hasNextPage)
+  const serverDups = rowsTab === 'duplicates' && !wholeShown
+
+  async function loadDuplicates(pageNo = 1) {
+    if (!lastQuery || !result) return
+    const key = dupKey
+    const refresh = freshDupScan.current
+    freshDupScan.current = false
+    setDups((now) => ({ key, loading: true, error: '', data: now?.key === key ? now.data : null }))
+    try {
+      const data = await findSapDuplicateRows({
+        table: lastQuery.table, otherConditions: lastQuery.otherConditions, pageNo, pageSize: result.pageSize, refresh,
+      })
+      setDups((now) => (now?.key === key ? { key, loading: false, error: '', data } : now))
+    } catch (err) {
+      setDups((now) => (now?.key === key
+        ? { ...now, loading: false, error: errorText(err, 'Finding duplicate rows failed.') }
+        : now))
+    }
+  }
+
+  // Opening the "Duplicate rows" tab (or previewing other filters with it open)
+  // checks every row of the filters once; paging through them is then cached.
+  useEffect(() => {
+    if (serverDups && !busy && !dupsNow) loadDuplicates(1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverDups, busy, dupKey])
+
+  const dupData = dupsNow?.data
+  const shownRows = !serverDups
+    ? (rowsTab === 'duplicates' ? duplicateItems : indexedRows)
+    : (dupData?.items || []).map(({ row, copies }, i) => ({ row, copies, index: i }))
+  // Number shown in the first column: position among all rows, or among the duplicate rows.
+  const rowNumberBase = serverDups ? ((dupData?.pageNo || 1) - 1) * (dupData?.pageSize || 0) + 1 : firstRow
+  let dupCount = null
+  if (wholeShown) dupCount = duplicateItems.length
+  else if (dupData && !dupsNow.loading) dupCount = dupData.total
+  let noRowsText = 'No duplicate rows on this page: every row differs from the others in at least one column.'
+  if (serverDups) {
+    if (dupsNow?.loading) noRowsText = `Checking all ${total !== null ? `${total.toLocaleString('en-IN')} ` : ''}rows of these filters for duplicates…`
+    else if (dupsNow?.error) noRowsText = dupsNow.error
+    else if (dupData) noRowsText = `No duplicate rows: every one of the ${dupData.scannedRows.toLocaleString('en-IN')} rows of these filters differs from the others in at least one column.`
+  } else if (wholeShown) {
+    noRowsText = 'No duplicate rows: every row of these filters differs from the others in at least one column.'
+  }
   const noDateRange = spec?.date && !filters.dateFrom && !filters.dateTo
 
   return (
@@ -888,12 +944,17 @@ export default function SapDataApiPanel() {
                 type="button" role="tab" aria-selected={rowsTab === 'duplicates'}
                 className={`sap-api-row-tab${rowsTab === 'duplicates' ? ' is-active' : ''}`}
                 onClick={() => setRowsTab('duplicates')}
-                title="Rows identical in every column to another row on the page shown"
+                title={wholeShown
+                  ? 'Rows identical in every column to another row'
+                  : 'Rows identical in every column to another row, checked across all rows of these filters (every page)'}
               >
-                Duplicate rows <span className="sap-api-row-tab-count">{duplicateItems.length.toLocaleString('en-IN')}</span>
+                Duplicate rows{' '}
+                {dupsNow?.loading && <Loader2 size={12} className="spin" aria-label="Checking all rows" />}
+                {dupCount !== null && <span className="sap-api-row-tab-count">{dupCount.toLocaleString('en-IN')}</span>}
               </button>
             </div>
           )}
+          {serverDups && dupData?.warning && <p className="sap-api-hint">{dupData.warning}</p>}
           {result.rowCount > 0 && (
             <div className="data-table-wrapper sap-api-rows">
               <table className="data-table">
@@ -903,20 +964,29 @@ export default function SapDataApiPanel() {
                 <tbody>
                   {shownRows.map(({ row, index, copies }) => (
                     <tr key={index} className={copies > 1 ? 'sap-api-dup-row' : undefined}>
-                      <td title={copies > 1 ? `This exact row appears ${copies} times on this page` : undefined}>
-                        {firstRow + index}{copies > 1 && <span className="sap-api-dup-tag">×{copies}</span>}
+                      <td title={copies > 1 ? `This exact row appears ${copies} times ${serverDups || wholeShown ? 'in all rows of these filters' : 'on this page'}` : undefined}>
+                        {rowNumberBase + index}{copies > 1 && <span className="sap-api-dup-tag">×{copies}</span>}
                       </td>
                       {columns.map((name) => <td key={name} className="font-mono">{displayValue(row[name])}</td>)}
                     </tr>
                   ))}
                   {!shownRows.length && (
-                    <tr><td colSpan={columns.length + 1} className="sap-api-no-match">No duplicate rows on this page: every row differs from the others in at least one column.</td></tr>
+                    <tr><td colSpan={columns.length + 1} className="sap-api-no-match">{noRowsText}</td></tr>
                   )}
                 </tbody>
               </table>
             </div>
           )}
-          {result.rowCount > 0 && (
+          {result.rowCount > 0 && serverDups && dupData?.total > 0 && (
+            <Pagination
+              page={dupData.pageNo}
+              pageSize={dupData.pageSize}
+              total={dupData.total}
+              onPageChange={loadDuplicates}
+              disabled={Boolean(busy || dupsNow?.loading)}
+            />
+          )}
+          {result.rowCount > 0 && !serverDups && (
             <Pagination
               page={result.pageNo}
               pageSize={result.pageSize}

@@ -167,3 +167,35 @@ def test_export_csv_writes_every_row_of_a_sliced_pull(monkeypatch, tmp_path):
     assert list(written[0]) == ["Company_Code", "Fiscal_Year", "Document_No", "Line_Item", "Extra"]
     assert {row["Extra"] for row in written} == {"", '{"a": 1}'}
     assert not (tmp_path / "pages.pkl").exists()
+
+
+# --- "Duplicate rows" across every matching row --------------------------------
+
+def test_find_duplicate_rows_sees_copies_on_different_pages_of_a_sliced_pull(monkeypatch, tmp_path):
+    rows = _sap_rows(23)
+    rows.append(dict(rows[5]))   # two copies of row 5
+    rows.append(dict(rows[17]))  # three copies of row 17
+    rows.append(dict(rows[17]))
+    api = _ShuffledApi(rows, page_size=4)
+    monkeypatch.setattr(sap_analysis_job, "MAX_PAGE_SIZE", 4)
+    monkeypatch.setattr(sap_analysis_job, "_query_with_retry", api)
+
+    found = sap_analysis_job.find_duplicate_rows("T", "Company_Code = '1001'", str(tmp_path))
+
+    assert found["scannedRows"] == 26
+    assert found["groups"] == 2
+    assert found["warning"] is None
+    docs = [item["row"]["Document_No"] for item in found["items"]]
+    assert sorted(docs) == [5, 5, 17, 17, 17]
+    # Copies of one row are next to each other.
+    assert docs in ([5, 5, 17, 17, 17], [17, 17, 17, 5, 5])
+    assert {item["row"]["Document_No"]: item["copies"] for item in found["items"]} == {5: 2, 17: 3}
+    assert not (tmp_path / "pages.pkl").exists()
+
+
+def test_find_duplicate_rows_with_no_repeats_is_empty(monkeypatch, tmp_path):
+    api = _ShuffledApi(_sap_rows(10), page_size=4)
+    monkeypatch.setattr(sap_analysis_job, "MAX_PAGE_SIZE", 4)
+    monkeypatch.setattr(sap_analysis_job, "_query_with_retry", api)
+    found = sap_analysis_job.find_duplicate_rows("T", "", str(tmp_path))
+    assert (found["items"], found["groups"], found["scannedRows"]) == ([], 0, 10)

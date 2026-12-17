@@ -7,12 +7,7 @@ import DataTable from '@/components/Common/DataTable'
 import StatusBadge from '@/components/Common/StatusBadge'
 import ProgressBar from '@/components/Common/ProgressBar'
 import LiveDataBadge from '@/components/Common/LiveDataBadge'
-import {
-  ldcRowForFinancialYear,
-  selectActiveValidationRows,
-  selectIsLive,
-  selectLdcUtilization,
-} from '@/redux/slices/issuesSlice'
+import { ldcRowForFinancialYear } from '@/redux/slices/issuesSlice'
 import { fetchLdcCertificates, fetchLdcUtilization } from '@/services/ldcService'
 import { fetchVendorPans } from '@/services/panService'
 import { formatCurrency, formatDate } from '@/utils/utils'
@@ -89,19 +84,16 @@ export default function ThresholdMonitoring() {
   const [ldcCertificates, setLdcCertificates] = useState([])
   const [expandedLdcKey, setExpandedLdcKey] = useState(null)
   const [expandedChart, setExpandedChart] = useState(null) // 'limitVsUsed' | 'trend' | null
-  const browserLdcUtilization = useSelector(selectLdcUtilization)
-  const browserValidationRows = useSelector(selectActiveValidationRows)
   const selectedCompanyCode = useSelector((state) => state.app.selectedCompanyCode)
   const financialYear = useSelector((state) => state.app.financialYear)
-  const isLive = useSelector(selectIsLive)
-  // A large SAP pull (or the nightly sync) leaves no rows in the browser: LDC
-  // usage and the vendors' PANs then come from the lines saved on the server.
-  const usesServer = !useSelector((state) => Boolean(state.issues.uploadMeta?.validationRows?.length))
+  // LDC usage and the vendors' PANs always come from the lines saved on the
+  // server (every run), whoever opens the page and whatever the last pull's
+  // size: a certificate's limit is used up over its whole validity, so one
+  // day's pull alone would never show it filling up.
   const [serverLdcUtilization, setServerLdcUtilization] = useState([])
   const [serverVendors, setServerVendors] = useState([])
 
   useEffect(() => {
-    if (!usesServer) return undefined
     let isMounted = true
     const companyCode = selectedCompanyCode || ''
     fetchLdcUtilization({ companyCode })
@@ -111,29 +103,21 @@ export default function ThresholdMonitoring() {
       .then((data) => { if (isMounted) setServerVendors(data.rows || []) })
       .catch(() => { if (isMounted) setServerVendors([]) })
     return () => { isMounted = false }
-  }, [usesServer, selectedCompanyCode, financialYear])
+  }, [selectedCompanyCode, financialYear])
 
   const ldcUtilization = useMemo(
-    () => (usesServer
-      ? serverLdcUtilization.map((row) => ldcRowForFinancialYear(row, financialYear))
-      : browserLdcUtilization),
-    [usesServer, serverLdcUtilization, financialYear, browserLdcUtilization],
+    () => serverLdcUtilization.map((row) => ldcRowForFinancialYear(row, financialYear)),
+    [serverLdcUtilization, financialYear],
   )
   // PANs and vendor codes in scope, for active certificates not used yet.
   const vendorKeys = useMemo(() => {
     const clean = (value) => String(value || '').trim()
     const valid = (value) => value && value !== '—'
-    if (usesServer) {
-      return {
-        pans: new Set(serverVendors.map((row) => clean(row.pan).toUpperCase()).filter(valid)),
-        vendorCodes: new Set(serverVendors.flatMap((row) => row.vendorCodes || []).map(clean).filter(valid)),
-      }
-    }
     return {
-      pans: new Set(browserValidationRows.map((row) => clean(row.vendorPan).toUpperCase()).filter(valid)),
-      vendorCodes: new Set(browserValidationRows.map((row) => clean(row.vendorId)).filter(valid)),
+      pans: new Set(serverVendors.map((row) => clean(row.pan).toUpperCase()).filter(valid)),
+      vendorCodes: new Set(serverVendors.flatMap((row) => row.vendorCodes || []).map(clean).filter(valid)),
     }
-  }, [usesServer, serverVendors, browserValidationRows])
+  }, [serverVendors])
 
   useEffect(() => {
     let isMounted = true
@@ -694,30 +678,28 @@ export default function ThresholdMonitoring() {
         </div>
       </div>
 
-      {(isLive || usesServer) && (
-        <div className="summary-grid-4" style={{ marginTop: 12 }}>
-          <div className="kpi-card">
-            <div className="kpi-icon-row"><span className="kpi-label">LDC Certificates Used</span><div className="kpi-icon-box info"><BadgePercent size={14} /></div></div>
-            <span className="kpi-value">{currentLdcUtilization.length}</span>
-            <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{usesServer ? 'From every saved SAP run' : 'From latest SAP analysis'}</span>
-          </div>
-          <div className="kpi-card">
-            <div className="kpi-icon-row"><span className="kpi-label">LDC Warnings</span><div className="kpi-icon-box warning"><Gauge size={14} /></div></div>
-            <span className="kpi-value">{ldcWarning.length}</span>
-            <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>80% or 90% utilized</span>
-          </div>
-          <div className="kpi-card">
-            <div className="kpi-icon-row"><span className="kpi-label">LDC Critical</span><div className="kpi-icon-box danger"><AlertOctagon size={14} /></div></div>
-            <span className="kpi-value">{ldcCritical.length}</span>
-            <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>Exhausted or over-utilized</span>
-          </div>
-          <div className="kpi-card">
-            <div className="kpi-icon-row"><span className="kpi-label">LDC Utilized Base</span><div className="kpi-icon-box success"><ShieldCheck size={14} /></div></div>
-            <span className="kpi-value">{formatCurrency(currentLdcUtilization.reduce((sum, row) => sum + (Number(row.used) || 0), 0))}</span>
-            <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>Eligible base under LDC</span>
-          </div>
+      <div className="summary-grid-4" style={{ marginTop: 12 }}>
+        <div className="kpi-card">
+          <div className="kpi-icon-row"><span className="kpi-label">LDC Certificates Used</span><div className="kpi-icon-box info"><BadgePercent size={14} /></div></div>
+          <span className="kpi-value">{currentLdcUtilization.length}</span>
+          <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>From every saved SAP run</span>
         </div>
-      )}
+        <div className="kpi-card">
+          <div className="kpi-icon-row"><span className="kpi-label">LDC Warnings</span><div className="kpi-icon-box warning"><Gauge size={14} /></div></div>
+          <span className="kpi-value">{ldcWarning.length}</span>
+          <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>80% or 90% utilized</span>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-icon-row"><span className="kpi-label">LDC Critical</span><div className="kpi-icon-box danger"><AlertOctagon size={14} /></div></div>
+          <span className="kpi-value">{ldcCritical.length}</span>
+          <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>Exhausted or over-utilized</span>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-icon-row"><span className="kpi-label">LDC Utilized Base</span><div className="kpi-icon-box success"><ShieldCheck size={14} /></div></div>
+          <span className="kpi-value">{formatCurrency(currentLdcUtilization.reduce((sum, row) => sum + (Number(row.used) || 0), 0))}</span>
+          <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>Eligible base under LDC</span>
+        </div>
+      </div>
 
       <div className="chart-grid-2col">
         {renderChartCard('limitVsUsed')}
