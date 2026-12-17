@@ -8,6 +8,7 @@ import DataTable from '@/components/Common/DataTable'
 import usePager from '@/hooks/usePager'
 import usePersistedState, { readPersisted, writePersisted } from '@/hooks/usePersistedState'
 import SearchInput from '@/components/Common/SearchInput'
+import DateInput from '@/components/Common/DateInput'
 import MultiSelectFilter from '@/components/Common/MultiSelectFilter'
 import IssueHistory from '@/pages/CorrectionCenter/IssueHistory'
 import issuesService from '@/services/issuesService'
@@ -65,15 +66,22 @@ function distinctValues(values, limit = 3) {
   return `${unique.slice(0, limit).join(', ')} +${unique.length - limit}`
 }
 
+// First and last day of a 'yyyy-mm' month, as 'yyyy-mm-dd'.
+function monthRange(month) {
+  const [year, monthNumber] = month.split('-').map(Number)
+  return {
+    from: `${month}-01`,
+    to: `${month}-${String(new Date(year, monthNumber, 0).getDate()).padStart(2, '0')}`,
+  }
+}
+
 // Date window from a Dashboard link: its month narrowed by any from/to dates.
 function linkedDateRange(params) {
   let from = params.get('dateFrom') || ''
   let to = params.get('dateTo') || ''
   const month = params.get('month')
   if (month) {
-    const [year, monthNumber] = month.split('-').map(Number)
-    const start = `${month}-01`
-    const end = `${month}-${String(new Date(year, monthNumber, 0).getDate()).padStart(2, '0')}`
+    const { from: start, to: end } = monthRange(month)
     if (!from || start > from) from = start
     if (!to || end < to) to = end
   }
@@ -235,6 +243,45 @@ export default function TDSCaseBuilder() {
   const [glModal, setGlModal] = useState(null)
   const uploadMeta = useSelector((state) => state.issues.uploadMeta)
   const { searchQuery, vendorFilter, sectionFilter, severityFilter, statusFilter, issueTypeFilter, profitCenterFilter, issueDateFromFilter, issueDateToFilter } = useSelector((state) => state.issues)
+  // Posting-date filter, as on the Dashboard: a date range or one month (one of
+  // them at a time). Both set issueDateFrom/ToFilter, which every tab uses. A
+  // range applies once both dates are picked; one date alone filters nothing yet.
+  const [periodMode, setPeriodMode] = usePersistedState('case-builder.period-mode', 'date', (v) => v === 'date' || v === 'month')
+  const [periodMonth, setPeriodMonth] = usePersistedState('case-builder.period-month', '', (v) => typeof v === 'string')
+  const [dateDraft, setDateDraft] = useState({ from: issueDateFromFilter, to: issueDateToFilter })
+  useEffect(() => {
+    if (issueDateFromFilter || issueDateToFilter) {
+      setDateDraft({ from: issueDateFromFilter, to: issueDateToFilter })
+    } else {
+      // Cleared elsewhere (Reset, a new link): clear the boxes too, but keep
+      // a single date the user is still picking the other one for.
+      setDateDraft((draft) => (draft.from && draft.to ? { from: '', to: '' } : draft))
+      setPeriodMonth('')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [issueDateFromFilter, issueDateToFilter])
+  const dateRangePending = periodMode === 'date' && Boolean(dateDraft.from) !== Boolean(dateDraft.to)
+
+  function changePeriodMode(mode) {
+    setPeriodMode(mode)
+    // Drop the other mode's values so they don't keep filtering out of sight.
+    setPeriodMonth('')
+    setDateDraft({ from: '', to: '' })
+    dispatch(setIssueDateRange({ from: '', to: '' }))
+  }
+
+  function changeDraftDate(key, value) {
+    const next = { ...dateDraft, [key]: value }
+    // A To date before the new From date no longer makes a range.
+    if (key === 'from' && value && next.to && next.to < value) next.to = ''
+    setDateDraft(next)
+    dispatch(setIssueDateRange(next.from && next.to ? next : { from: '', to: '' }))
+  }
+
+  function changePeriodMonth(month) {
+    setPeriodMonth(month)
+    dispatch(setIssueDateRange(month ? monthRange(month) : { from: '', to: '' }))
+  }
 
   const filteredCaseLedger = useSelector(selectActiveCaseLedger)
   const issueRows = useSelector(selectActiveIssues)
@@ -457,6 +504,11 @@ export default function TDSCaseBuilder() {
     if (vendor) dispatch(setVendorFilter(vendor))
     if (search) dispatch(setSearchQuery(search))
     dispatch(setIssueDateRange(linkedDateRange(searchParams)))
+    // Show the link's period in the same form the Dashboard had it.
+    const linkMonth = searchParams.get('month')
+    const monthOnly = Boolean(linkMonth && !searchParams.get('dateFrom') && !searchParams.get('dateTo'))
+    setPeriodMode(monthOnly ? 'month' : 'date')
+    setPeriodMonth(monthOnly ? linkMonth : '')
     if (searchParams.get('tab') === 'open-issues') applyQuickFilter('open-issues', 'open-issues')
     else applyQuickFilter('issues', 'issues-all')
   }, [dispatch, searchParams])
@@ -730,6 +782,8 @@ export default function TDSCaseBuilder() {
 
   function handleSharedFilterReset() {
     setDocTypeFilter('all')
+    setPeriodMonth('')
+    setDateDraft({ from: '', to: '' })
     dispatch(resetFilters())
     if (searchParams.toString()) setSearchParams({}, { replace: true })
   }
@@ -855,6 +909,52 @@ export default function TDSCaseBuilder() {
           onChange={(value) => dispatch(setSearchQuery(value))}
           placeholder="Search vendor / doc / ID / section / PAN…"
         />
+        <div className="case-period-filters">
+          <label className="case-period-control">
+            <span>Filter By</span>
+            <select className="filter-select" value={periodMode} onChange={(e) => changePeriodMode(e.target.value)}>
+              <option value="date">Date Range</option>
+              <option value="month">Month</option>
+            </select>
+          </label>
+          {periodMode === 'date' ? (
+            <>
+              <label className="case-period-control">
+                <span>From Date</span>
+                <DateInput
+                  className="filter-input case-period-input"
+                  value={dateDraft.from}
+                  onChange={(value) => changeDraftDate('from', value)}
+                  aria-label="From posting date"
+                />
+              </label>
+              <label className="case-period-control">
+                <span>To Date</span>
+                <DateInput
+                  className="filter-input case-period-input"
+                  value={dateDraft.to}
+                  min={dateDraft.from || undefined}
+                  onChange={(value) => changeDraftDate('to', value)}
+                  aria-label="To posting date"
+                />
+              </label>
+            </>
+          ) : (
+            <label className="case-period-control">
+              <span>Month</span>
+              <DateInput
+                type="month"
+                className="filter-input case-period-input"
+                value={periodMonth}
+                onChange={changePeriodMonth}
+                aria-label="Posting month"
+              />
+            </label>
+          )}
+          {dateRangePending && (
+            <span className="case-period-pending">Pick both From and To dates to apply the date range</span>
+          )}
+        </div>
       </div>
       <div className="filter-bar-controls">
         <MultiSelectFilter
@@ -903,17 +1003,6 @@ export default function TDSCaseBuilder() {
           value={docTypeFilter}
           onChange={setDocTypeFilter}
         />
-        {(issueDateFromFilter || issueDateToFilter) && (
-          <button
-            className="case-period-chip"
-            type="button"
-            title="Clear period"
-            onClick={() => dispatch(setIssueDateRange({ from: '', to: '' }))}
-          >
-            Period: {issueDateFromFilter ? formatDate(issueDateFromFilter) : '…'} – {issueDateToFilter ? formatDate(issueDateToFilter) : '…'}
-            <X size={12} />
-          </button>
-        )}
         <button className="filter-reset-btn" type="button" onClick={handleSharedFilterReset}>
           <RotateCcw size={12} />Reset
         </button>
