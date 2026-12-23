@@ -966,8 +966,28 @@ def ldc_decides_transaction(txn: Transaction) -> bool:
         return False
     if txn.ldc_approved_rate is not None or txn.ldc_exemption_percent >= 100:
         return True
+    # Partial exemption with no TDS at all: wrong whatever the normal rate,
+    # so the LDC check decides it even when that rate is not known.
+    if _ldc_partial_without_tds(txn):
+        return True
     # Partial exemption needs the normal statutory rate to compute the LDC rate.
     return _get_statutory_rate(txn) is not None
+
+
+def _ldc_partial_without_tds(txn: Transaction) -> bool:
+    """A partial-exemption certificate (e.g. 70%), a base, and no TDS deducted.
+
+    Only a 100% certificate allows nil TDS; a partial one still needs TDS at
+    the reduced rate. Caller has already checked the certificate covers the
+    posting date.
+    """
+    return (
+        txn.ldc_approved_rate is None
+        and txn.ldc_exemption_percent is not None
+        and txn.ldc_exemption_percent < 100
+        and bool(txn.basic_amount)
+        and not txn.tds_deducted_amount
+    )
 
 
 def _ldc_rate(txn: Transaction) -> tuple[float, str]:
@@ -1014,6 +1034,22 @@ def check_lower_deduction_cert(txn: Transaction) -> Optional[TDSIssue]:
     if txn.basic_amount is None:
         return None  # certificate validity can be checked above; amount cannot
     applicable_rate = _get_statutory_rate(txn)
+    if _ldc_partial_without_tds(txn) and not applicable_rate:
+        # The normal rate is not known (no TDS section, or SAP gives 0%), so
+        # the reduced rate cannot be worked out, but a partial certificate
+        # never allows nil TDS: not "correctly applied" (70% of 0% = 0%).
+        return TDSIssue(
+            category="TDS Not Deducted as per LDC",
+            message=(
+                f"LDC certificate {txn.ldc_exemption_number} gives only "
+                f"{txn.ldc_exemption_percent:g}% exemption, so TDS at "
+                f"{100 - txn.ldc_exemption_percent:g}% of the normal rate was due, "
+                "but no TDS was deducted. Only a 100% certificate allows nil TDS. "
+                "The normal rate is not known for this line (no TDS section), "
+                "so the expected amount cannot be worked out."
+            ),
+            severity="high",
+        )
     if applicable_rate is None and txn.ldc_approved_rate is None and txn.ldc_exemption_percent < 100:
         # A partial exemption reduces the normal rate, so without that rate
         # (no section, 194I without the rent nature, a section with no fixed

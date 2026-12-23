@@ -216,9 +216,45 @@ def _open_issue_categories(db: Session, lines: list[LedgerLine]) -> dict[tuple[s
     return found
 
 
-def _event(line: LedgerLine, issues: dict[tuple[str, str, str], list[str]]) -> dict[str, Any]:
+def _open_issues_by_document(db: Session, lines: list[LedgerLine]) -> dict[tuple[str, str, str], list[TrackedIssue]]:
+    """Open saved issues on these lines' documents, keyed by company + FY + doc."""
+    keys = list({(line.company_code, line.fiscal_year, line.doc_no) for line in lines})
+    found: dict[tuple[str, str, str], list[TrackedIssue]] = defaultdict(list)
+    for start in range(0, len(keys), 500):
+        rows = db.query(TrackedIssue).filter(
+            TrackedIssue.status == "open",
+            tuple_(TrackedIssue.company_code, TrackedIssue.fiscal_year, TrackedIssue.doc_no).in_(keys[start:start + 500]),
+        ).order_by(TrackedIssue.id)
+        for row in rows:
+            found[(row.company_code, row.fiscal_year, row.doc_no)].append(row)
+    return found
+
+
+def _same_line_item(a: str | None, b: str | None) -> bool:
+    """'1' and '001' are the same SAP line item."""
+    a, b = (a or "").strip(), (b or "").strip()
+    return (a.lstrip("0") or "0") == (b.lstrip("0") or "0") if a and b else a == b
+
+
+def _line_issues(line: LedgerLine, by_document: dict[tuple[str, str, str], list[TrackedIssue]]) -> list[dict[str, Any]]:
+    """Open issues raised on this SAP line (or on its whole document when the
+    issue has no line item), for the Document Ledger's Preview button."""
+    return [
+        tracked_issue_to_dict(row)
+        for row in by_document.get((line.company_code, line.fiscal_year, line.doc_no), [])
+        if not (row.line_item or "").strip() or _same_line_item(row.line_item, line.line_item)
+    ]
+
+
+def _event(
+    line: LedgerLine,
+    issues: dict[tuple[str, str, str], list[str]],
+    issues_by_document: dict[tuple[str, str, str], list[TrackedIssue]] | None = None,
+) -> dict[str, Any]:
     event = json.loads(line.event)
     event["issues"] = issues.get((line.company_code, line.fiscal_year, line.doc_no), [])
+    if issues_by_document is not None:
+        event["lineIssues"] = _line_issues(line, issues_by_document)
     event["withholdingTaxType"] = line.withholding_tax_type or None
     event["withholdingTaxCode"] = line.withholding_tax_code or None
     # Second withholding tax of the same SAP line: its base and TDS are its own,
@@ -380,9 +416,10 @@ def ledger_groups(
             db.query(LedgerLine).filter(LedgerLine.group_key.in_(keys))
             .order_by(LedgerLine.posting_date, LedgerLine.doc_no, LedgerLine.line_item, LedgerLine.is_primary_entry.desc()).all()
         )
-        issues = _open_issue_categories(db, lines)
+        issues_by_document = _open_issues_by_document(db, lines)
+        issues = {key: [row.category for row in rows] for key, rows in issues_by_document.items()}
         for line in lines:
-            lines_by_group[line.group_key].append(_event(line, issues))
+            lines_by_group[line.group_key].append(_event(line, issues, issues_by_document))
 
     return {
         "items": [_group_row(group, lines_by_group[group.group_key]) for group in groups],

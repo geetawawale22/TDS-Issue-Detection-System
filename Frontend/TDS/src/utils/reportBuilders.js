@@ -99,7 +99,7 @@ export const ROW_STATUS_LABELS = {
   issue: 'Issue',
   corrected: 'Resolved',
   insufficient: 'Insufficient Data',
-  skipped: 'Not Validated',
+  skipped: 'TDS Not Applicable',
 }
 
 export function reportCategoryLabel(id) {
@@ -157,10 +157,13 @@ function magnitude(v) {
   return Number.isFinite(n) ? Math.abs(n) : null
 }
 
-// Rate as keyed in SAP (2%), not the rate implied by amount ÷ base (2.0001%);
-// rows from uploads made before deductedRate existed fall back to the latter.
+// Rate actually deducted: TDS deducted ÷ base amount × 100, rounded to two
+// decimals (₹1,906 on ₹3,46,281.84 → 0.55%), not the rate keyed in SAP.
+// Blank when there is no base to divide by.
 function deductedRate(row) {
-  return row.deductedRate ?? row.appliedRate
+  const base = magnitude(row.baseAmount)
+  if (!base) return null
+  return Math.round((deductedAmount(row) / base) * 10000) / 100
 }
 
 // Same columns, in the same order, as the business workbook ("TDS Devlopement

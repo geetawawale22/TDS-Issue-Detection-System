@@ -1406,6 +1406,25 @@ def test_ldc_partial_exemption_with_unknown_normal_rate_is_never_expected_at_0_p
     assert issue.category == "TDS Not Deducted as per LDC" and issue.expected_rate == 0.0
 
 
+def test_ldc_partial_exemption_with_no_tds_is_never_correct():
+    # 2610654216: KZ, no TDS section, SAP applicable rate 0%, 70% certificate,
+    # ₹0 TDS. Used to pass as "correctly applied" (70% of 0% = 0%).
+    for applicable_rate in (0.0, None):
+        txn = _ldc_transaction("", 70, 0)
+        txn.doc_type = "KZ"
+        txn.tds_deducted_section = None
+        txn.tds_applicable_rate = applicable_rate
+        [issue] = run_all_checks(txn)
+        assert issue.category == "TDS Not Deducted as per LDC"
+        assert issue.severity == "high"
+        assert "only 70% exemption" in issue.message
+    # A 100% certificate allows nil TDS: still correct.
+    nil = _ldc_transaction("", 100, 0)
+    nil.tds_deducted_section = None
+    nil.tds_applicable_rate = 0.0
+    assert [issue.severity for issue in run_all_checks(nil)] == ["low"]
+
+
 def test_sap_short_section_codes_read_as_194j_with_their_own_rate():
     # 3189544009: SAP section 94JB (194J(b), professional 10%), LDC 70% -> 3%; ₹799 on ₹26,606.88 is 3.00%.
     txn = _ldc_transaction("94JB", 70, 799)

@@ -58,7 +58,8 @@ export default function ExportPeriodDialog({
   }, [onServer, basis])
   const monthCounts = useMemo(() => new Map((serverMonths || []).map((m) => [m.month, m.count])), [serverMonths])
   const months = useMemo(
-    () => (onServer ? [...monthCounts.keys()] : monthsIn(rows, basis)),
+    // Oldest month first in the picker.
+    () => (onServer ? [...monthCounts.keys()] : monthsIn(rows, basis)).slice().sort(),
     [onServer, monthCounts, rows, basis],
   )
   const [month, setMonth] = useState(
@@ -69,7 +70,7 @@ export default function ExportPeriodDialog({
 
   // Latest month with data by default, and again if the basis has no such month.
   useEffect(() => {
-    if (!months.includes(month)) setMonth(months[0] ?? '')
+    if (!months.includes(month)) setMonth(months[months.length - 1] ?? '')
   }, [months, month])
 
   useEffect(() => {

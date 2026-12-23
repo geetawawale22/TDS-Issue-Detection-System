@@ -516,10 +516,26 @@ const CATEGORY_ACTIONS = {
   'TDS Short Deducted — Threshold Crossed': 'Deduct the remaining shortfall now that the threshold has been crossed, and file a correction for prior transactions.',
   'TDS Not Applicable — Premature Deduction': "Reverse the premature deduction and re-trigger TDS only after the vendor's cumulative payments cross the threshold.",
   'Possible Missed TDS Deduction': "Review this transaction against the GL account's usual TDS pattern — deduct and file a correction if TDS was genuinely missed, or confirm the exemption/threshold reason if not.",
+  'TDS Section Missing': 'Add the correct TDS section (withholding tax code) on this line in SAP, then check the deducted rate and amount against that section.',
+  'Short TDS Deducted — Advance Adjusted Invoice': 'TDS on the advance plus TDS on this invoice is less than the TDS due on the invoice — deduct the shortfall or post a correction entry.',
+  'Excess TDS Deducted — Advance Adjusted Invoice': 'TDS on the advance plus TDS on this invoice is more than the TDS due on the invoice — adjust the excess against the vendor or reverse it.',
+  'Correction Entry — TDS Mismatch': 'The correction entry does not bring the TDS to the amount due — post a further correction for the remaining difference.',
+  'LDC Over-utilized': 'Payments have gone past the LDC certificate limit — deduct TDS at the normal rate on the amount above the limit and correct the excess relief.',
+  'LDC Limit Exhausted': 'The LDC certificate limit is fully used — deduct TDS at the normal rate on further payments unless the vendor gets a new certificate.',
+  'LDC Limit 90% Utilized — High Warning': 'The LDC certificate limit is almost used — watch upcoming payments and switch to the normal rate once the limit is reached.',
+  'LDC Limit 80% Utilized — Warning': 'The LDC certificate limit is 80% used — keep track of upcoming payments against the remaining limit.',
 }
 
+// Shown when an issue type has no specific action (also the backend's general advice).
+const DEFAULT_ACTION = 'Review the transaction and correct the TDS entry where required.'
+
 export function getRecommendedAction(issue) {
-  return CATEGORY_ACTIONS[getDisplayIssueType(issue)] || issue.recommendedAction
+  // Display label first (Short/Excess amount mismatch), then the raw category
+  // (LDC Not Yet Valid / LDC Expired display as "LDC Out of Date").
+  return CATEGORY_ACTIONS[getDisplayIssueType(issue)]
+    || CATEGORY_ACTIONS[issue.category]
+    || issue.recommendedAction
+    || DEFAULT_ACTION
 }
 
 /**

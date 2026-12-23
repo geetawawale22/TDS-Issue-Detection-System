@@ -1,4 +1,4 @@
-import { formatMonth } from '@/utils/utils'
+import { chartMonthLabel } from '@/components/Charts/monthAxis'
 /**
  * Report export period: every export asks for a month, a date range or all
  * dates first (ExportPeriodDialog), then only rows in that period go out.
@@ -26,8 +26,9 @@ export function monthRange(month) {
   return { from: `${month}-01`, to: `${month}-${String(last).padStart(2, '0')}` }
 }
 
+// "2025-01" -> "Jan 2025" (month picker in the export dialog).
 export function monthLabel(month) {
-  return formatMonth(month)
+  return chartMonthLabel(month)
 }
 
 /** 'YYYY-MM' months present in the rows for the date basis, newest first. */

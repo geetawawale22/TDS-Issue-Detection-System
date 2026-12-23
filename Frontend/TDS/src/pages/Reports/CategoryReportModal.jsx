@@ -18,7 +18,7 @@ const STATUS_FILTERS = [
   { id: 'issue', label: 'Open Issues' },
   { id: 'corrected', label: 'Resolved' },
   { id: 'passed', label: 'Correct' },
-  { id: 'review', label: 'Insufficient / Not Validated' },
+  { id: 'review', label: 'Insufficient / TDS Not Applicable' },
 ]
 
 const PAGE_SIZE = 200

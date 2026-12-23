@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useDispatch, useSelector } from 'react-redux'
 import { Link, useSearchParams } from 'react-router-dom'
-import { AlertTriangle, Download, FileSpreadsheet, GitBranch, ListTree, RotateCcw, ShieldAlert, SlidersHorizontal, X } from 'lucide-react'
+import { AlertTriangle, Download, Eye, FileSpreadsheet, GitBranch, ListTree, RotateCcw, ShieldAlert, SlidersHorizontal, X } from 'lucide-react'
 import Issues, { issueMatchesFilters, issueRowsMatchingIssues, validationRowsMatchingFilters } from '@/pages/Issues/Issues'
 import DataTable from '@/components/Common/DataTable'
 import usePager from '@/hooks/usePager'
@@ -11,6 +11,7 @@ import SearchInput from '@/components/Common/SearchInput'
 import DateInput from '@/components/Common/DateInput'
 import MultiSelectFilter from '@/components/Common/MultiSelectFilter'
 import IssueHistory from '@/pages/CorrectionCenter/IssueHistory'
+import IssueDrawer from '@/components/Common/IssueDrawer'
 import issuesService from '@/services/issuesService'
 import ledgerService from '@/services/ledgerService'
 import uploadRowsService, { uploadRowParams } from '@/services/uploadRowsService'
@@ -307,6 +308,10 @@ export default function TDSCaseBuilder() {
   const [storedLoading, setStoredLoading] = useState(false)
   const [storedError, setStoredError] = useState('')
   const [glModalData, setGlModalData] = useState(null)
+  // Document Ledger "Preview": the saved issue on a line, shown in the same
+  // drawer as the Issues tab, plus the line details loaded when it opens.
+  const [previewIssue, setPreviewIssue] = useState(null)
+  const [previewDetails, setPreviewDetails] = useState(null)
   const [debouncedSearch, setDebouncedSearch] = useState(searchQuery)
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300)
@@ -747,6 +752,17 @@ export default function TDSCaseBuilder() {
     )
   }
 
+  // Preview: line details the saved issue does not keep (LDC, WTax, sections).
+  useEffect(() => {
+    setPreviewDetails(null)
+    if (!previewIssue?.id) return undefined
+    let cancelled = false
+    issuesService.getTrackedIssueDetails(previewIssue.id)
+      .then((data) => { if (!cancelled) setPreviewDetails(data) })
+      .catch(() => { if (!cancelled) setPreviewDetails({}) })
+    return () => { cancelled = true }
+  }, [previewIssue?.id])
+
   // All data: the GL pop-up loads its lines and issues from the server.
   useEffect(() => {
     if (!glModal) { setGlModalData(null); return undefined }
@@ -810,6 +826,19 @@ export default function TDSCaseBuilder() {
         <span className="font-mono">{formatCurrency(event.tdsAmount)}</span>
         <span className="case-tds-note" title={event.tdsNote || ''}>{event.tdsNote || '—'}</span>
         <span className="font-mono">{event.referenceDoc}</span>
+        <span className="case-ledger-preview">
+          {(event.lineIssues || []).map((issue, issueIndex, list) => (
+            <button
+              key={issue.id}
+              type="button"
+              className="case-ledger-preview-btn"
+              title={`Preview issue: ${getDisplayIssueType(issue)}`}
+              onClick={(e) => { e.stopPropagation(); setPreviewIssue(issue) }}
+            >
+              <Eye size={12} />Preview{list.length > 1 ? ` ${issueIndex + 1}` : ''}
+            </button>
+          ))}
+        </span>
       </div>
     ))
 
@@ -847,6 +876,7 @@ export default function TDSCaseBuilder() {
           <span>TDS</span>
           <span>TDS Note</span>
           <span>Reference</span>
+          <span>Preview</span>
         </div>
         {linkedEvents.length ? renderRows(linkedEvents) : (
           <div className="case-ledger-empty-line">No linked business documents in this group.</div>
@@ -871,6 +901,7 @@ export default function TDSCaseBuilder() {
               <span>TDS</span>
               <span>TDS Note</span>
               <span>Reference</span>
+              <span>Preview</span>
             </div>
             {renderRows(clearingEvents)}
           </>
@@ -1169,6 +1200,19 @@ export default function TDSCaseBuilder() {
           </div>
         </>
       )}
+
+      {/* Document Ledger "Preview": the line's saved issue, read-only. */}
+      <IssueDrawer
+        open={Boolean(previewIssue)}
+        onClose={() => setPreviewIssue(null)}
+        issue={previewIssue ? {
+          ...(previewDetails || {}),
+          ...previewIssue,
+          id: `${previewIssue.docNo}${previewIssue.lineItem ? ` · Line ${previewIssue.lineItem}` : ''}`,
+          plainEnglish: previewIssue.description,
+          severity: previewIssue.severity || 'medium',
+        } : null}
+      />
     </div>
   )
 }
