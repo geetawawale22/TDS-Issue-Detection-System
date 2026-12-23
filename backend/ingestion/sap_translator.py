@@ -558,6 +558,7 @@ def build_transactions_from_sap_rows(raw_rows: List[dict]) -> List[Transaction]:
             reversal_document=_doc_number(get("reversal_document")),
             reversal_fiscal_year=str(get("reversal_fiscal_year") or "").strip() or None,
             is_advance_payment=is_advance_payment,
+            special_gl_indicator=str(get("special_gl_indicator") or "").strip().upper() or None,
 
             tds_raw_section=descriptive_text or section_value,
             tds_applicable_section=(
@@ -691,6 +692,7 @@ def build_transactions_from_sap_export(raw_rows: List[dict]) -> List[Transaction
             reversal_document=_doc_number(get("reversal_document")),
             reversal_fiscal_year=str(get("reversal_fiscal_year") or "").strip() or None,
             is_advance_payment=is_advance_payment,
+            special_gl_indicator=str(get("special_gl_indicator") or "").strip().upper() or None,
 
             tds_raw_section=raw_section_text,
             tds_applicable_section=(

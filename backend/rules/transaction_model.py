@@ -58,6 +58,7 @@ class Transaction(BaseModel):
 
     # --- Flags (POC-derived logic, populated during ingestion or later confirmed by Mahindra) ---
     is_advance_payment: Optional[bool] = None      # True if doc_type indicates advance (e.g. KZ)
+    special_gl_indicator: Optional[str] = None     # SAP UMSKZ, e.g. 'A' advance, 'D' security deposit
     is_provision_entry: Optional[bool] = None       # True for year-end provision entries
     is_non_filer: Optional[bool] = None              # Section 206AB — vendor hasn't filed ITR
     has_form_15g_15h: Optional[bool] = None

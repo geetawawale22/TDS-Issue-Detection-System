@@ -1425,6 +1425,74 @@ def test_ldc_partial_exemption_with_no_tds_is_never_correct():
     assert [issue.severity for issue in run_all_checks(nil)] == ["low"]
 
 
+def test_credit_card_payment_is_tds_not_applicable():
+    from rules.tds_rule_engine import check_missing_deduction, is_credit_card_payment
+
+    def line(vendor, text, tds=0.0, doc="KR"):
+        return Transaction(
+            doc_number=f"CC-{vendor[:4]}-{text[:4]}-{tds}", doc_type=doc, posting_date=date(2025, 7, 31),
+            vendor_code="AXIS6480", vendor_name=vendor, vendor_pan="AAACU2414K", gl_account="0016060001",
+            description=text, bill_amount=-101_900, basic_amount=None, tds_deducted_amount=tds,
+        )
+
+    by_text = line("AXIS BANK LTD-6480", "*credit card exp for JULY25")
+    by_name = line("AXIS CREDIT CARD 5285710000001114", "P PRAVEEN/CJB/MAA/1000795581", doc="EX")
+    assert is_credit_card_payment(by_text) and is_credit_card_payment(by_name)
+    assert not is_credit_card_payment(line("AXIS BANK LTD-6480", "bank charges"))
+    [issue] = run_all_checks(by_text)
+    assert issue.category == "TDS Not Applicable" and issue.severity == "low"
+    # TDS deducted on a card line (with a section; without one "TDS Section Missing" comes first).
+    deducted = line("AXIS BANK LTD-6480", "credit card exp", tds=100.0)
+    deducted.tds_deducted_section = "194C"
+    deducted.tds_deducted_rate = 2.0
+    [issue] = run_all_checks(deducted)
+    assert issue.category == "TDS Not Applicable — Violation"
+
+    # GL 0016060001 has TDS on most lines; the card line is still not "possibly missed".
+    others = [
+        Transaction(
+            doc_number=f"INV{i}", doc_type="KR", posting_date=date(2025, 7, 31), vendor_code=f"V{i}",
+            vendor_pan="ABCFA1234K", gl_account="0016060001", bill_amount=-10_000, basic_amount=-10_000,
+            tds_deducted_section="194C", tds_deducted_rate=2.0, tds_deducted_amount=200.0,
+        )
+        for i in range(5)
+    ]
+    assert check_missing_deduction([*others, by_text]) == []
+
+
+def test_security_deposit_special_gl_is_tds_not_applicable():
+    from rules.tds_rule_engine import check_missing_deduction
+
+    def line(indicator, tds=0.0, section=None):
+        return Transaction(
+            doc_number=f"SD-{indicator}-{tds}", doc_type="KR", posting_date=date(2025, 7, 31), vendor_code="V9",
+            vendor_pan="ABCFA1234K", gl_account="0016060001", bill_amount=-50_000, basic_amount=-50_000,
+            special_gl_indicator=indicator, tds_deducted_amount=tds,
+            tds_deducted_section=section, tds_deducted_rate=2.0 if section else None,
+        )
+
+    for indicator in ("1", "2", "B", "D", "G", "H", "L", "N", "Q", "R"):
+        [issue] = run_all_checks(line(indicator))
+        assert issue.category == "TDS Not Applicable" and f"special GL indicator {indicator}" in issue.message
+    [issue] = run_all_checks(line("D", tds=1_000.0, section="194C"))
+    assert issue.category == "TDS Not Applicable — Violation"
+    # "A" (advance) is a TDS event, not a deposit.
+    assert all(issue.category != "TDS Not Applicable" for issue in run_all_checks(line("A")))
+
+    # Not "possibly missed" on a GL where most lines have TDS.
+    others = [
+        Transaction(
+            doc_number=f"INV{i}", doc_type="KR", posting_date=date(2025, 7, 31), vendor_code=f"V{i}",
+            vendor_pan="ABCFA1234K", gl_account="0016060001", bill_amount=-10_000, basic_amount=-10_000,
+            tds_deducted_section="194C", tds_deducted_rate=2.0, tds_deducted_amount=200.0,
+        )
+        for i in range(5)
+    ]
+    deposit = line("D")
+    deposit.basic_amount = None
+    assert check_missing_deduction([*others, deposit]) == []
+
+
 def test_sap_short_section_codes_read_as_194j_with_their_own_rate():
     # 3189544009: SAP section 94JB (194J(b), professional 10%), LDC 70% -> 3%; ₹799 on ₹26,606.88 is 3.00%.
     txn = _ldc_transaction("94JB", 70, 799)

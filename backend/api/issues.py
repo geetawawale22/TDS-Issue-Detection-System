@@ -47,6 +47,7 @@ from rules.tds_rule_engine import (
     _is_advance_clearing_adjustment,
     run_all_checks,
     ldc_decides_transaction,
+    not_applicable_reason,
     link_advances_to_invoices,
     check_ldc_advance_chain,
     check_threshold_breach,
@@ -1718,6 +1719,9 @@ def _build_tds_notes(transactions, issue_reasons_by_transaction_id: dict[int, st
             description = NON_TDS_DEDUCTION_DOC_TYPES.get(doc_type, "Supporting document")
             notes[id(txn)] = f"{description} ({doc_type}) — accounting entry, not a TDS event."
             continue
+        if not_applicable_reason(txn):
+            notes[id(txn)] = f"{not_applicable_reason(txn)}."
+            continue
         if classify_event(txn) == "PAYMENT" and not txn.is_advance_payment:
             notes[id(txn)] = PAYMENT_AGAINST_INVOICE_REASON
             continue
@@ -2085,6 +2089,17 @@ def run_analysis(
                 txn,
                 "skipped",
                 _skipped_non_tds_document_reason(txn),
+                row_index,
+                tds_notes.get(txn_id),
+            ))
+        elif not_applicable_reason(txn) and _blank_or_zero_amount(txn.tds_deducted_amount):
+            # Credit card payment / security deposit. Before the zero-base
+            # check: SAP sends these with no TDS section or base, which would
+            # otherwise read as "insufficient".
+            validation_rows.append(_transaction_validation_row(
+                txn,
+                "passed",
+                f"{not_applicable_reason(txn)}.",
                 row_index,
                 tds_notes.get(txn_id),
             ))

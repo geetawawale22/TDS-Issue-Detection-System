@@ -320,14 +320,62 @@ def _is_gl_excluded(gl_account: Optional[str], gl_description: Optional[str] = N
     return None
 
 
+CREDIT_CARD_REASON = "Credit card payment — TDS not applicable"
+
+
+def is_credit_card_payment(txn: Transaction) -> bool:
+    """A corporate credit card line: "credit card" in the vendor name
+    (AXIS CREDIT CARD 5285…) or the line text ("credit card exp for JULY25").
+
+    Settling a card bill with the bank is not a TDS event (client's TDS Not
+    Applicable list, case 12).
+    """
+    text = f"{txn.vendor_name or ''} {txn.description or ''}".lower()
+    return "credit card" in " ".join(text.split())
+
+
+# Special GL indicators for security deposits and other non-advance special
+# GL postings (client's TDS Not Applicable list, case 11). "A" (advance) is
+# not here: advances are TDS events.
+SECURITY_DEPOSIT_SPECIAL_GL = frozenset({"1", "2", "B", "D", "G", "H", "L", "N", "Q", "R"})
+SECURITY_DEPOSIT_REASON = "Security deposit / special GL posting — TDS not applicable"
+
+
+def is_security_deposit(txn: Transaction) -> bool:
+    """SAP special GL indicator (UMSKZ) is one of the security deposit ones."""
+    return (txn.special_gl_indicator or "").strip().upper() in SECURITY_DEPOSIT_SPECIAL_GL
+
+
+def not_applicable_reason(txn: Transaction) -> Optional[str]:
+    """Why TDS does not apply to this line from what SAP sends on it
+    (credit card payment, security deposit), else None."""
+    if is_security_deposit(txn):
+        return f"{SECURITY_DEPOSIT_REASON} (special GL indicator {txn.special_gl_indicator.strip().upper()})"
+    if is_credit_card_payment(txn):
+        return CREDIT_CARD_REASON
+    return None
+
+
 def check_tds_not_applicable(txn: Transaction) -> Optional[TDSIssue]:
     """
     Category: TDS Not Applicable
     GL-account based exclusions are disabled until a confirmed GL master is
-    available. This check remains as a hook for future non-GL applicability
-    signals and currently returns None for ordinary transactions.
+    available. Non-GL signals: credit card payments, security deposits.
     """
     gl_reason = txn.gl_rule_reason if txn.gl_tds_applicability == "not_applicable" else _is_gl_excluded(txn.gl_account, txn.gl_description)
+    line_reason = None if gl_reason else not_applicable_reason(txn)
+    if line_reason:
+        if txn.tds_deducted_amount and txn.tds_deducted_amount > 0:
+            return TDSIssue(
+                category="TDS Not Applicable — Violation",
+                message=f"{line_reason}, but TDS of {txn.tds_deducted_amount} was deducted anyway.",
+                severity="high",
+            )
+        return TDSIssue(
+            category="TDS Not Applicable",
+            message=f"Correctly not applicable — {line_reason}.",
+            severity="low",
+        )
 
     if gl_reason:
         if txn.tds_deducted_amount and txn.tds_deducted_amount > 0:
@@ -2072,6 +2120,8 @@ def check_missing_deduction(transactions: list[Transaction], gl_stats: dict[tupl
             continue
         if txn.tds_deducted_section or txn.tds_deducted_rate or abs(txn.tds_deducted_amount or 0.0) > 0:
             continue  # already has TDS data — not this check's concern
+        if not_applicable_reason(txn):
+            continue  # TDS not applicable (credit card payment, security deposit)
 
         if not txn.gl_account:
             continue  # can't cross-reference without a GL account
