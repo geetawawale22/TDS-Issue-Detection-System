@@ -1601,3 +1601,50 @@ def test_not_applicable_only_when_sap_shows_no_section_base_or_tds():
     # TDS deducted on a card / deposit line is still a violation.
     card = line("AXIS BANK LTD-6480", "credit card exp", section="194C", base=-10_000, tds=200.0)
     assert [issue.category for issue in run_all_checks(card)] == ["TDS Not Applicable — Violation"]
+
+
+def test_credit_card_any_bank_and_spelling_variants():
+    from rules.tds_rule_engine import is_credit_card_payment, not_applicable_reason
+
+    def line(vendor="HDFC BANK LTD.", text="", assignment="", base=None, code=None):
+        return Transaction(
+            doc_number="CC-1", doc_type="KR", posting_date=date(2026, 1, 7), vendor_code="H1",
+            vendor_name=vendor, vendor_pan="AAACH2702H", gl_account="0016060001", description=text,
+            assignment_number=assignment, bill_amount=-5_000, basic_amount=base, tds_deducted_amount=0.0,
+            withholding_tax_code=code,
+        )
+
+    for txn in (
+        line(vendor="HDFC CREDIT CARD 12345"), line(vendor="ICICI CREDITCARD 4321"),
+        line(text="Credit-Card bill Dec'25"), line(text="CR. CARD payment"), line(text="credit crd exp"),
+        line(assignment="HDFC CREDIT CARD"),
+    ):
+        assert is_credit_card_payment(txn), (txn.vendor_name, txn.description, txn.assignment_number)
+        [issue] = run_all_checks(txn)
+        assert issue.category == "TDS Not Applicable"
+    for txn in (line(text="CC charges"), line(text="discard old stock"), line(text="credit note"), line(assignment="SCRAP CARDBOARD")):
+        assert not is_credit_card_payment(txn), txn.description or txn.assignment_number
+    # The section / base check still applies: SAP set up TDS on the line, so normal checks run.
+    assert not_applicable_reason(line(vendor="HDFC CREDIT CARD 12345", base=-5_000)) is None
+    assert not_applicable_reason(line(vendor="HDFC CREDIT CARD 12345", code="C1")) is None
+
+
+def test_fastag_spellings_and_assignment():
+    from rules.tds_rule_engine import not_applicable_reason
+
+    def line(text="", assignment=""):
+        return Transaction(
+            doc_number="FT-1", doc_type="KR", posting_date=date(2026, 1, 7), vendor_code="H5320",
+            vendor_name="HDFC BANK LTD.", vendor_pan="AAACH2702H", gl_account="0016060001",
+            description=text, assignment_number=assignment, bill_amount=-15_032, basic_amount=None,
+            tds_deducted_amount=0.0,
+        )
+
+    for text in ("PAID FOR FASTAG-Dec'25", "fasttag recharge", "Fast Tag", "FAST-TAG", "fastage bill", "fasstag", "FASTAGS"):
+        assert (not_applicable_reason(line(text=text)) or "").startswith("FASTag"), text
+    # Only in the assignment, also cut off at 18 characters.
+    assert not_applicable_reason(line(assignment="FASTAG DEC25")).startswith("FASTag")
+    assert not_applicable_reason(line(assignment="F26/PAID FOR FASTA")).startswith("FASTag")
+    for text in ("FAST MOVING ITEMS", "breakfast", "fast delivery charges"):
+        assert not_applicable_reason(line(text=text)) is None, text
+    assert not_applicable_reason(line(text="FASTA")) is None  # a cut-off word counts only in the assignment

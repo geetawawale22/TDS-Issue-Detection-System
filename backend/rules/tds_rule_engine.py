@@ -323,15 +323,23 @@ def _is_gl_excluded(gl_account: Optional[str], gl_description: Optional[str] = N
 CREDIT_CARD_REASON = "Credit card payment — TDS not applicable"
 
 
+# "credit card" as people type it: creditcard, credit-card, credit crd,
+# cr card, cr. card. A bare "CC" is left out: it is in too many other texts.
+_CREDIT_CARD_TEXT = re.compile(r"\bcredit[\s.\-]*(card|crd)\b|\bcr[\s.\-]*card\b", re.I)
+
+
 def is_credit_card_payment(txn: Transaction) -> bool:
-    """A corporate credit card line: "credit card" in the vendor name
-    (AXIS CREDIT CARD 5285…) or the line text ("credit card exp for JULY25").
+    """A corporate credit card line, any bank: "credit card" (or a common
+    variant) in the vendor name (AXIS CREDIT CARD 5285…, HDFC CREDIT CARD
+    12345), the line text ("credit card exp for JULY25") or the assignment.
 
     Settling a card bill with the bank is not a TDS event (client's TDS Not
     Applicable list, case 12).
     """
-    text = f"{txn.vendor_name or ''} {txn.description or ''}".lower()
-    return "credit card" in " ".join(text.split())
+    return any(
+        _CREDIT_CARD_TEXT.search(text or "")
+        for text in (txn.vendor_name, txn.description, txn.assignment_number)
+    )
 
 
 # Special GL indicators for security deposits and other non-advance special
@@ -352,7 +360,11 @@ def is_security_deposit(txn: Transaction) -> bool:
 # with 194R TDS, not RTO payments, so "vahan" is not an RTO word.
 # (pattern, where to look, reason); first match wins.
 _NOT_APPLICABLE_TEXT_RULES = (
-    (re.compile(r"\bfast\s*tag|\bfastag", re.I), "text",
+    # fastag, fasttag, fast tag, fast-tag, fastage, fasstag; in the line text
+    # or the assignment, which SAP cuts at 18 characters ("…PAID FOR FASTA").
+    (re.compile(r"\bfas{1,2}t{1,2}[\s\-]*t?a{1,2}g{1,2}(e|s)?\b", re.I), "text+assignment",
+     "FASTag recharge (prepaid toll payment) — TDS not applicable"),
+    (re.compile(r"\bfasta$", re.I), "assignment",
      "FASTag recharge (prepaid toll payment) — TDS not applicable"),
     (re.compile(r"\btelephone\b|\bmobile\s+bill|\bphone\s+bill|\blandline\b", re.I), "text",
      "Telephone bill — TDS not applicable"),
@@ -393,7 +405,12 @@ def text_not_applicable_reason(txn: Transaction) -> Optional[str]:
     to the other checks (never called a violation)."""
     if not sap_shows_no_tds(txn):
         return None
-    texts = {"text": " ".join((txn.description or "").split()), "vendor": " ".join((txn.vendor_name or "").split())}
+    text = " ".join((txn.description or "").split())
+    assignment = " ".join((txn.assignment_number or "").split())
+    texts = {
+        "text": text, "vendor": " ".join((txn.vendor_name or "").split()),
+        "assignment": assignment, "text+assignment": f"{text} | {assignment}",
+    }
     for pattern, where, reason in _NOT_APPLICABLE_TEXT_RULES:
         if pattern.search(texts[where]):
             return reason
