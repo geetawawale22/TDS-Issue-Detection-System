@@ -1466,7 +1466,10 @@ def test_security_deposit_special_gl_is_tds_not_applicable():
     def line(indicator, tds=0.0, section=None):
         return Transaction(
             doc_number=f"SD-{indicator}-{tds}", doc_type="KR", posting_date=date(2025, 7, 31), vendor_code="V9",
-            vendor_pan="ABCFA1234K", gl_account="0016060001", bill_amount=-50_000, basic_amount=-50_000,
+            # SAP sends no base on a deposit line without TDS (a base with ₹0 TDS
+            # goes to the normal checks: test_not_applicable_only_when_sap_shows_no_section_base_or_tds).
+            vendor_pan="ABCFA1234K", gl_account="0016060001", bill_amount=-50_000,
+            basic_amount=-50_000 if section else None,
             special_gl_indicator=indicator, tds_deducted_amount=tds,
             tds_deducted_section=section, tds_deducted_rate=2.0 if section else None,
         )
@@ -1489,7 +1492,6 @@ def test_security_deposit_special_gl_is_tds_not_applicable():
         for i in range(5)
     ]
     deposit = line("D")
-    deposit.basic_amount = None
     assert check_missing_deduction([*others, deposit]) == []
 
 
@@ -1521,3 +1523,81 @@ def test_canonical_section():
     assert canonical_section("194J / 393(1)6(iii)") == "194J"
     assert canonical_section("194C") == "194C"
     assert canonical_section("94ZZ") == "94ZZ"
+
+
+def test_text_rules_make_fastag_telephone_rto_insurance_not_applicable():
+    from rules.tds_rule_engine import check_missing_deduction, not_applicable_reason
+
+    def line(vendor, text, tds=0.0, section=None):
+        return Transaction(
+            doc_number=f"T-{vendor[:6]}-{text[:6]}-{tds}", doc_type="KR", posting_date=date(2026, 1, 7),
+            vendor_code="V1", vendor_name=vendor, vendor_pan="AAACH2702H", gl_account="0016060001",
+            description=text, bill_amount=-15_032, basic_amount=None, tds_deducted_amount=tds,
+            tds_deducted_section=section, tds_deducted_rate=2.0 if section else None,
+        )
+
+    # Lines from the GL-0016060001 test file.
+    cases = {
+        "FASTag": line("HDFC BANK LTD.", "F26/Amt PAID FOR FASTAG-Dec'25"),
+        "Telephone": line("AO (CASH), BSNL, NASHIK", "TELEPHONE BILL - ECC(01.12.2025-31.12.2025)"),
+        "RTO": line("*YOURSELF-(DEMAND DRAFT)", "AMBULANCE ROAD TAX-Dd for rto road tax"),
+        "Insurance": line("MAGMA GENERAL INSURANCE LIMITED", "GMC policy no P0026200002/6115/100255"),
+    }
+    for word, txn in cases.items():
+        assert not_applicable_reason(txn).startswith(word), word
+        [issue] = run_all_checks(txn)
+        assert issue.category == "TDS Not Applicable" and issue.severity == "low", word
+    assert not_applicable_reason(line("BSNL", "data line rental")).startswith("Telephone")
+    assert not_applicable_reason(line("ANY VENDOR", "Fast Tag recharge")).startswith("FASTag")
+
+    # Not caught: dealer VAHAN incentive scheme, insurance broker, other text.
+    assert not_applicable_reason(line("SANTOSH AUTO", "VAHANREGN-SEP-25-X300")) is None
+    assert not_applicable_reason(line("XYZ INSURANCE BROKERS PVT LTD", "brokerage")) is None
+    assert not_applicable_reason(line("HDFC BANK LTD.", "processing charges")) is None
+
+    # Text is weaker evidence: a matching line with TDS is left to the other checks.
+    with_tds = line("AO (CASH), BSNL, NASHIK", "TELEPHONE BILL", tds=300.0, section="194C")
+    assert not_applicable_reason(with_tds) is None
+    assert all(issue.category != "TDS Not Applicable — Violation" for issue in run_all_checks(with_tds))
+
+    # GL 0016060001 has TDS on most lines; these are still not "possibly missed".
+    others = [
+        Transaction(
+            doc_number=f"INV{i}", doc_type="KR", posting_date=date(2026, 1, 7), vendor_code=f"V{i + 10}",
+            vendor_pan="ABCFA1234K", gl_account="0016060001", bill_amount=-10_000, basic_amount=-10_000,
+            tds_deducted_section="194C", tds_deducted_rate=2.0, tds_deducted_amount=200.0,
+        )
+        for i in range(5)
+    ]
+    assert check_missing_deduction([*others, *cases.values()]) == []
+
+
+def test_not_applicable_only_when_sap_shows_no_section_base_or_tds():
+    from rules.tds_rule_engine import not_applicable_reason
+
+    def line(vendor, text, section=None, base=None, tds=0.0, indicator=None, code=None):
+        return Transaction(
+            doc_number="NA-1", doc_type="KR", posting_date=date(2026, 1, 7), vendor_code="V1",
+            vendor_name=vendor, vendor_pan="AABCB5576G", gl_account="0016060001", description=text,
+            bill_amount=-10_000, basic_amount=base, tds_deducted_amount=tds, tds_deducted_section=section,
+            tds_deducted_rate=2.0 if section else None, special_gl_indicator=indicator, withholding_tax_code=code,
+        )
+
+    rules = {
+        "telephone": ("AO (CASH), BSNL, NASHIK", "TELEPHONE BILL", None),
+        "credit card": ("AXIS BANK LTD-6480", "credit card exp", None),
+        "security deposit": ("ANY VENDOR", "deposit", "D"),
+    }
+    for name, (vendor, text, indicator) in rules.items():
+        assert not_applicable_reason(line(vendor, text, indicator=indicator)), name
+        # SAP set up TDS (section, base or withholding code) but none deducted: normal checks run.
+        for setup in ({"section": "194C", "base": -10_000}, {"base": -10_000}, {"section": "194C"}, {"code": "C1"}):
+            txn = line(vendor, text, indicator=indicator, **setup)
+            assert not_applicable_reason(txn) is None, (name, setup)
+            assert all(issue.category != "TDS Not Applicable" for issue in run_all_checks(txn)), (name, setup)
+    # Section and base with ₹0 TDS on a telephone line reads like any other line.
+    [issue] = run_all_checks(line("AO (CASH), BSNL, NASHIK", "TELEPHONE BILL", section="194C", base=-10_000))
+    assert issue.category == "TDS Not Deducted — Amount Zero"
+    # TDS deducted on a card / deposit line is still a violation.
+    card = line("AXIS BANK LTD-6480", "credit card exp", section="194C", base=-10_000, tds=200.0)
+    assert [issue.category for issue in run_all_checks(card)] == ["TDS Not Applicable — Violation"]

@@ -27,6 +27,7 @@ COLUMN_ALIASES = {
     "gl_account": ("GL", "GL_Account"),
     "profit_center": ("Profit_Center", "Profit Center", "ProfitCenter", "Profit_Centre", "PRCTR"),
     "gl_description": ("GL_Description", "GLDescription", "GL_Desc"),
+    "gl_account_description": ("GL_Account_Description", "GLAccountDescription", "GL_Account_Desc"),
     "description": ("Description", "Line_Item_Text", "Item_Text", "SGTXT"),
     "bill_amount": ("Bill_Amount", "bill_amount", "Document_Amount", "Local_Amount", "Amount", "Amount_Document_Currency", "Amount_Local_Currency"),
     "basic_amount": ("Basic_Amount", "basic_amount", "TDS_Base_Amount", "Withholding_Tax_Base_Amount"),
@@ -173,6 +174,17 @@ def _normalise_section_and_advance(
     return section, is_advance
 
 _BLANK_VALUES = frozenset(("", "nan", "None"))
+
+
+def normalise_line_item(value: Any) -> str:
+    """A line item in SAP's 3-digit form (BUZEI): "1", "01", "001" and
+    "000001" are one line, so a file edited in Excel (which drops the zeros)
+    matches the same line from the SAP API. Anything not all digits is kept
+    as sent; "" stays "" (no line item)."""
+    text = _code_text(value) or ""
+    if text.isdigit():
+        return str(int(text)).zfill(3)
+    return text
 
 
 def _code_text(value: Any) -> Optional[str]:
@@ -432,7 +444,7 @@ def drop_unused_withholding_rows(raw_rows: List[dict]) -> tuple[List[dict], int]
             str(get("company_code") or "").strip(),
             str(get("fiscal_year") or "").strip(),
             doc,
-            str(get("line_item_number") or "").strip(),
+            normalise_line_item(get("line_item_number")),
         ) if doc else None
         line_keys.append(key)
         if key is not None and not _is_unused_withholding_row(get):
@@ -523,7 +535,7 @@ def build_transactions_from_sap_rows(raw_rows: List[dict]) -> List[Transaction]:
 
         txn = Transaction(
             doc_number=str(get("doc_number") or ""),
-            line_item_number=str(get("line_item_number") or "").strip() or None,
+            line_item_number=normalise_line_item(get("line_item_number")) or None,
             doc_type=doc_type,
             transaction_kind=transaction_kind,
             assignment_number=_doc_ref(get("assignment_number")),
@@ -543,6 +555,7 @@ def build_transactions_from_sap_rows(raw_rows: List[dict]) -> List[Transaction]:
 
             gl_account=str(get("gl_account") or ""),
             gl_description=str(get("gl_description") or "").strip() or None,
+            gl_account_description=str(get("gl_account_description") or "").strip() or None,
             description=str(get("description") or "").strip() or None,
             hsn_sac_code=str(get("hsn_sac_code") or "").strip() or None,
 
@@ -658,7 +671,7 @@ def build_transactions_from_sap_export(raw_rows: List[dict]) -> List[Transaction
 
         txn = Transaction(
             doc_number=str(get("doc_number") or ""),
-            line_item_number=str(get("line_item_number") or "").strip() or None,
+            line_item_number=normalise_line_item(get("line_item_number")) or None,
             doc_type=doc_type,
             transaction_kind=transaction_kind,
             assignment_number=_doc_ref(get("assignment_number")),
@@ -678,6 +691,7 @@ def build_transactions_from_sap_export(raw_rows: List[dict]) -> List[Transaction
 
             gl_account=str(get("gl_account") or "").strip() or None,
             gl_description=str(get("gl_description") or "").strip() or None,
+            gl_account_description=str(get("gl_account_description") or "").strip() or None,
             description=str(get("description") or "").strip() or None,
 
             bill_amount=_safe_float(get("bill_amount")) or 0.0,

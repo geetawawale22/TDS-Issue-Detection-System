@@ -589,6 +589,7 @@ export default function TDSCaseBuilder() {
     { key: 'glAccount', header: 'GL Account', render: (row) => (
       <div>
         <div className="font-mono case-strong">{row.glAccount}</div>
+        {row.glAccountDescription && <div className="case-gl-description" title={row.glAccountDescription}>{row.glAccountDescription}</div>}
         <div className="case-muted">{row.rowCount} rows</div>
       </div>
     )},

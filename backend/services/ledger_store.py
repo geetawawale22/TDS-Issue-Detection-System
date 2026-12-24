@@ -35,7 +35,7 @@ from sqlalchemy import Numeric, and_, exists, func, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from db.bulk import insert_rows
-from db.models import LedgerGroup, LedgerLine, StoredTotalsState, TrackedIssue
+from db.models import GLAccountDescription, LedgerGroup, LedgerLine, StoredTotalsState, TrackedIssue
 from services.issue_tracker import fiscal_year_for
 from services.ledger_totals import mark_dirty, month_number, rebuild_after_correction, rebuild_and_commit
 from services.report_lines import REPORT_ROWS_LOCK, backfill_report_lines, refresh_report_state, replace_report_lines
@@ -182,6 +182,30 @@ def _line_from_transaction(txn, event_type: str, event: dict[str, Any], run_id: 
     }
 
 
+def save_gl_descriptions(db: Session, transactions: Iterable[Any]) -> None:
+    """Keep each GL account's SAP description (GL_Account_Description) for the GL Ledger."""
+    latest: dict[str, str] = {}
+    for txn in transactions:
+        gl = _text(getattr(txn, "gl_account", None), 30)
+        description = _text(getattr(txn, "gl_account_description", None), 255)
+        if gl and description:
+            latest[gl] = description
+    if not latest:
+        return
+    saved = {
+        row.gl_account: row
+        for chunk in _chunks(list(latest))
+        for row in db.query(GLAccountDescription).filter(GLAccountDescription.gl_account.in_(chunk))
+    }
+    for gl, description in latest.items():
+        row = saved.get(gl)
+        if row is None:
+            db.add(GLAccountDescription(gl_account=gl, description=description))
+        elif row.description != description:
+            row.description = description
+    db.flush()
+
+
 LineKey = tuple[str, str, str, str]
 
 
@@ -294,6 +318,7 @@ def save_run_lines(
         )
     if inserts:
         insert_rows(db, LedgerLine, inserts)
+    save_gl_descriptions(db, (txn for txn, _event_type, _event in items))
     db.flush()
     all_lines = [line for entries in incoming.values() for line in entries.values()]
     affected |= _infer_clearing(db, all_lines)

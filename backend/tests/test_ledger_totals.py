@@ -204,3 +204,31 @@ def test_a_correction_does_not_wait_for_a_run_being_finished(tmp_path, monkeypat
     release.set()
     thread.join()
     assert done.wait(10)
+
+
+def test_gl_ledger_shows_each_gl_description(db):
+    from types import SimpleNamespace
+    from db.models import GLAccountDescription
+    from services.ledger_store import save_gl_descriptions
+
+    save_gl_descriptions(db, [
+        SimpleNamespace(gl_account="GL0", gl_account_description="Sundry Creditors - Old name"),
+        SimpleNamespace(gl_account="GL0", gl_account_description="Sundry Creditors - Expenses/Services"),
+        SimpleNamespace(gl_account="GL1", gl_account_description=None),
+    ])
+    db.commit()
+    # The latest description wins; a line with none leaves its GL without one.
+    assert {row.gl_account: row.description for row in db.query(GLAccountDescription)} == {"GL0": "Sundry Creditors - Expenses/Services"}
+    rows = ledger.gl_ledger(_filters(), ADMIN, db)["items"]
+    assert {row["glAccount"]: row["glAccountDescription"] for row in rows} == {"GL0": "Sundry Creditors - Expenses/Services", "GL1": None}
+
+
+def test_gl_description_matches_without_leading_zeros(db):
+    from types import SimpleNamespace
+    from services.ledger_store import save_gl_descriptions
+
+    db.query(LedgerLine).filter(LedgerLine.gl_account == "GL0").update({"gl_account": "16060001"})
+    save_gl_descriptions(db, [SimpleNamespace(gl_account="0016060001", gl_account_description="Sundry Creditors - Expenses/Services")])
+    db.commit()
+    rows = ledger.gl_ledger(_filters(), ADMIN, db)["items"]
+    assert {row["glAccount"]: row["glAccountDescription"] for row in rows} == {"16060001": "Sundry Creditors - Expenses/Services", "GL1": None}

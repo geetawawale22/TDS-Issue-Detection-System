@@ -346,21 +346,86 @@ def is_security_deposit(txn: Transaction) -> bool:
     return (txn.special_gl_indicator or "").strip().upper() in SECURITY_DEPOSIT_SPECIAL_GL
 
 
+# Client's TDS Not Applicable list, matched on text because the SAP extract
+# carries the vendor's reconciliation GL, not the expense GL the list names.
+# Checked against the test files: "VAHAN…" lines are dealer incentive schemes
+# with 194R TDS, not RTO payments, so "vahan" is not an RTO word.
+# (pattern, where to look, reason); first match wins.
+_NOT_APPLICABLE_TEXT_RULES = (
+    (re.compile(r"\bfast\s*tag|\bfastag", re.I), "text",
+     "FASTag recharge (prepaid toll payment) — TDS not applicable"),
+    (re.compile(r"\btelephone\b|\bmobile\s+bill|\bphone\s+bill|\blandline\b", re.I), "text",
+     "Telephone bill — TDS not applicable"),
+    (re.compile(r"\bbsnl\b|\bmtnl\b|bharat\s+sanchar|mahanagar\s+telephone", re.I), "vendor",
+     "Telephone bill — TDS not applicable"),
+    (re.compile(r"\brto\b|road\s*tax", re.I), "text",
+     "RTO / road tax payment — TDS not applicable"),
+)
+_INSURANCE_VENDOR = re.compile(r"\binsurance\b", re.I)
+_INSURANCE_BROKER = re.compile(r"\bbrok", re.I)
+INSURANCE_REASON = "Insurance premium paid to an insurance company — TDS not applicable"
+
+
+def _has_tds(txn: Transaction) -> bool:
+    return abs(float(txn.tds_deducted_amount or 0.0)) > 0
+
+
+def sap_shows_no_tds(txn: Transaction) -> bool:
+    """SAP set up no TDS on this line: no section (or withholding tax code),
+    no withholding base and no TDS. Only then can a line be called TDS Not
+    Applicable; a section or base with ₹0 TDS may be a real miss, so that
+    line goes through the normal checks."""
+    sections = (
+        txn.tds_deducted_section, txn.tds_legacy_section, txn.tds_new_section,
+        txn.tds_raw_section, txn.withholding_tax_code,
+    )
+    if any(str(value or "").strip() for value in sections):
+        return False
+    if txn.basic_amount is not None and abs(float(txn.basic_amount)) > 0:
+        return False
+    return not _has_tds(txn)
+
+
+def text_not_applicable_reason(txn: Transaction) -> Optional[str]:
+    """Reason from the line text or vendor name (FASTag, telephone bill,
+    RTO / road tax, insurance company), only when SAP shows no section, base
+    or TDS: text is weaker evidence, so a line that has any of them is left
+    to the other checks (never called a violation)."""
+    if not sap_shows_no_tds(txn):
+        return None
+    texts = {"text": " ".join((txn.description or "").split()), "vendor": " ".join((txn.vendor_name or "").split())}
+    for pattern, where, reason in _NOT_APPLICABLE_TEXT_RULES:
+        if pattern.search(texts[where]):
+            return reason
+    # Premium to an insurer; a broker earns commission, on which TDS applies.
+    if _INSURANCE_VENDOR.search(texts["vendor"]) and not _INSURANCE_BROKER.search(texts["vendor"]):
+        return INSURANCE_REASON
+    return None
+
+
 def not_applicable_reason(txn: Transaction) -> Optional[str]:
     """Why TDS does not apply to this line from what SAP sends on it
-    (credit card payment, security deposit), else None."""
+    (security deposit, credit card payment, then the text rules), else None.
+
+    A security deposit or credit card line with TDS deducted keeps its reason
+    (it is then a violation). With ₹0 TDS, the reason only holds when SAP
+    shows no section and no base either (sap_shows_no_tds)."""
+    reason = None
     if is_security_deposit(txn):
-        return f"{SECURITY_DEPOSIT_REASON} (special GL indicator {txn.special_gl_indicator.strip().upper()})"
-    if is_credit_card_payment(txn):
-        return CREDIT_CARD_REASON
-    return None
+        reason = f"{SECURITY_DEPOSIT_REASON} (special GL indicator {txn.special_gl_indicator.strip().upper()})"
+    elif is_credit_card_payment(txn):
+        reason = CREDIT_CARD_REASON
+    if reason:
+        return reason if _has_tds(txn) or sap_shows_no_tds(txn) else None
+    return text_not_applicable_reason(txn)
 
 
 def check_tds_not_applicable(txn: Transaction) -> Optional[TDSIssue]:
     """
     Category: TDS Not Applicable
     GL-account based exclusions are disabled until a confirmed GL master is
-    available. Non-GL signals: credit card payments, security deposits.
+    available. Non-GL signals: credit card payments, security deposits, and
+    the text rules (FASTag, telephone, RTO / road tax, insurance company).
     """
     gl_reason = txn.gl_rule_reason if txn.gl_tds_applicability == "not_applicable" else _is_gl_excluded(txn.gl_account, txn.gl_description)
     line_reason = None if gl_reason else not_applicable_reason(txn)
@@ -2121,7 +2186,7 @@ def check_missing_deduction(transactions: list[Transaction], gl_stats: dict[tupl
         if txn.tds_deducted_section or txn.tds_deducted_rate or abs(txn.tds_deducted_amount or 0.0) > 0:
             continue  # already has TDS data — not this check's concern
         if not_applicable_reason(txn):
-            continue  # TDS not applicable (credit card payment, security deposit)
+            continue  # TDS not applicable (credit card, security deposit, text rules)
 
         if not txn.gl_account:
             continue  # can't cross-reference without a GL account

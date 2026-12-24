@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from core.dependencies import get_current_user, get_user_company_codes
 from db.database import get_db
-from db.models import LedgerGroup, LedgerLine, LedgerTotal, LedgerVendorTotal, TrackedIssue, User
+from db.models import GLAccountDescription, LedgerGroup, LedgerLine, LedgerTotal, LedgerVendorTotal, TrackedIssue, User
 from services.issue_tracker import tracked_issue_to_dict
 from services.ledger_store import NO_SECTION, financial_year_range
 from services.ledger_totals import (
@@ -505,6 +505,13 @@ def gl_ledger(
     for row in center_rows:
         profit_centers[tuple(row[:len(GL_KEYS)])].append(row[-1])
 
+    # One row per GL, so the whole table is small. Matched without leading
+    # zeros: one file sends 0016060001, another 16060001 for the same GL.
+    descriptions = {
+        (gl or "").lstrip("0"): description
+        for gl, description in db.query(GLAccountDescription.gl_account, GLAccountDescription.description)
+    } if rows else {}
+
     items = []
     for row in rows:
         key = _gl_key(row)
@@ -521,6 +528,7 @@ def gl_ledger(
             "keyParts": key,
             "companyCode": key["companyCode"] or "—",
             "glAccount": key["glAccount"] or "No GL",
+            "glAccountDescription": descriptions.get(key["glAccount"].lstrip("0")) if key["glAccount"] else None,
             "section": key["section"],
             "rate": key["rate"],
             "ldc": ldc,

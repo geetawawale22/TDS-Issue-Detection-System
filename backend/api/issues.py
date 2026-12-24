@@ -2093,12 +2093,14 @@ def run_analysis(
                 tds_notes.get(txn_id),
             ))
         elif not_applicable_reason(txn) and _blank_or_zero_amount(txn.tds_deducted_amount):
-            # Credit card payment / security deposit. Before the zero-base
+            # Credit card / security deposit / text rules (FASTag, telephone,
+            # RTO, insurance). Before the zero-base
             # check: SAP sends these with no TDS section or base, which would
-            # otherwise read as "insufficient".
+            # otherwise read as "insufficient". Shown as TDS Not Applicable,
+            # like a clearing entry, not as Passed.
             validation_rows.append(_transaction_validation_row(
                 txn,
-                "passed",
+                "skipped",
                 f"{not_applicable_reason(txn)}.",
                 row_index,
                 tds_notes.get(txn_id),

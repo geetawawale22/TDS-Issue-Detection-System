@@ -610,6 +610,18 @@ class ReportLine(Base):
     )
 
 
+class GLAccountDescription(Base):
+    """SAP description of each GL account (GL_Account_Description), shown in the GL Ledger.
+
+    Kept here, one row per GL, so the GL Ledger does not read the saved lines for it.
+    """
+    __tablename__ = "gl_account_descriptions"
+
+    gl_account = Column(String(30), primary_key=True)
+    description = Column(String(255), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class StoredTotalsState(Base):
     """Which companies' stored totals are ready, and which must be rebuilt.
 

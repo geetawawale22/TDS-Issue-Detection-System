@@ -512,8 +512,13 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
     return () => { cancelled = true }
   }, [serverMode, serverParamsKey, validationView, categoryTab, serverPageNo, serverPageSize, serverRefreshKey])
   // Issues on the rows shown, so Review opens the same drawer as for a small upload.
+  // Saved issues carry the rule's message as `description`; the drawer reads
+  // `plainEnglish` (an analysis run in this browser gets it in uploadSucceeded).
   const serverIssuesById = useMemo(() => new Map(
-    serverPage.items.flatMap((row) => (row.issues || []).map((issue) => [issue.id, issue])),
+    serverPage.items.flatMap((row) => (row.issues || []).map((issue) => [
+      issue.id,
+      issue.plainEnglish === undefined ? { ...issue, plainEnglish: issue.description } : issue,
+    ])),
   ), [serverPage])
 
   const selectedIssue = issues.find((i) => i.id === selectedIssueId) ?? serverIssuesById.get(selectedIssueId) ?? null

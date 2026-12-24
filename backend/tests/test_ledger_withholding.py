@@ -92,3 +92,18 @@ def test_identical_rows_still_count_once(db):
     # Same line, same withholding, only the assignment differs (left for the API data check).
     _save(db, [TWO_TAXES[1], {**TWO_TAXES[1], "Assignment_Number": ""}])
     assert db.query(LedgerLine).count() == 1
+
+
+def test_line_item_without_leading_zeros_is_the_same_line(db):
+    from ingestion.sap_translator import normalise_line_item
+
+    assert [normalise_line_item(v) for v in ("1", "01", "001", "000001", 1, 1.0, " 12 ", "")] == [
+        "001", "001", "001", "001", "001", "001", "012", "",
+    ]
+    assert normalise_line_item("1A") == "1A"  # not all digits: kept as sent
+
+    # SAP API sends "001"; the same line from an Excel-edited file comes as "1".
+    _save(db, TWO_TAXES)
+    _save(db, [{**row, "Line_Item": "1"} for row in TWO_TAXES], run_id=2)
+    assert db.query(LedgerLine).count() == 2
+    assert {line.line_item for line in db.query(LedgerLine)} == {"001"}
