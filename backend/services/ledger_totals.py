@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 # GL Ledger row: company + GL + section + SAP rate + LDC certificate and rates.
 GL_KEYS = ("company_code", "gl_account", "section_label", "sap_rate", "ldc_certificate", "ldc_rate", "ldc_expected_rate")
 MEASURES = (
-    "row_count", "base_amount", "tds_amount", "deducted_rows", "matched_rows",
+    "row_count", "local_amount", "base_amount", "tds_amount", "deducted_rows", "matched_rows",
     "mismatched_rows", "checked_base", "checked_tds", "issue_rows",
 )
 _DIMENSIONS = ("company_code", "gl_account", "section", "section_label", "sap_rate", "ldc_certificate", "ldc_rate", "ldc_expected_rate", "profit_center")
@@ -49,6 +49,7 @@ def line_measures() -> dict[str, Any]:
     mismatched = and_(~skipped, or_(tds == 0, and_(checked, off_by > 1)))
     return {
         "row_count": func.count(LedgerLine.id),
+        "local_amount": func.sum(func.coalesce(LedgerLine.local_amount, 0)),
         "base_amount": func.sum(base),
         "tds_amount": func.sum(tds),
         "deducted_rows": func.sum(case((tds > 0, 1), else_=0)),

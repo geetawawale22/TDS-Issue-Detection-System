@@ -58,6 +58,7 @@ from rules.tds_rule_engine import (
 )
 from services.tds_case_builder import build_tds_cases, classify_event
 from rules.doc_types import doc_type_event
+from rules.transaction_model import local_amount_of
 from services.issue_tracker import build_issue_key, fiscal_year_for, references_other_document, track_rule_run
 from services.ledger_store import grouping_assignment, save_run_lines
 from services import notifications
@@ -883,6 +884,7 @@ def ledger_event(txn, event_type: str, tds_note: str | None) -> dict[str, Any]:
         "profitCenter": txn.profit_center or "—",
         "debitCredit": txn.debit_credit or "—",
         "amount": float(txn.bill_amount or 0.0),
+        "localAmount": local_amount_of(txn),
         "baseAmount": tds_base_amount,
         "tdsSection": txn.tds_new_section or txn.tds_legacy_section or txn.tds_deducted_section or "—",
         "legacySection": txn.tds_legacy_section or txn.tds_deducted_section,
@@ -1298,6 +1300,7 @@ def _transaction_issue(issue_id: int, txn, rule_issue) -> dict[str, Any]:
         "glAccount": txn.gl_account,
         "profitCenter": txn.profit_center,
         "source": "GL" if txn.expected_tds_section or txn.gl_tds_applicability else "SAP",
+        "localAmount": local_amount_of(txn),
         "baseAmount": base_amount,
         "tdsAmount": txn.tds_deducted_amount or 0.0,
         "expectedRate": expected_rate,
@@ -1444,7 +1447,11 @@ def _transaction_validation_row(txn, status: str, reason: str, row_index: int, t
         "vendorPan": txn.vendor_pan or "—",
         "profitCenter": txn.profit_center,
         "section": _threshold_section_for_transaction(txn),
+        # Old and new Act section, so the table can show both.
+        "legacySection": txn.tds_legacy_section or txn.tds_deducted_section,
+        "newSection": txn.tds_new_section,
         "billAmount": txn.bill_amount,
+        "localAmount": local_amount_of(txn),
         "baseAmount": base_amount,
         "tdsAmount": txn.tds_deducted_amount or 0.0,
         "tdsNote": tds_note,

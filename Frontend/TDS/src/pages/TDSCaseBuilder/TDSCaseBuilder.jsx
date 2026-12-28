@@ -581,9 +581,10 @@ export default function TDSCaseBuilder() {
   const glTableRows = storedGl
   // Totals across the GL rows in view, shown above their columns.
   const glTotals = useMemo(() => glTableRows.reduce((totals, row) => ({
+    localAmount: totals.localAmount + (Number(row.localAmount) || 0),
     baseAmount: totals.baseAmount + (Number(row.baseAmount) || 0),
     tdsAmount: totals.tdsAmount + (Number(row.tdsAmount) || 0),
-  }), { baseAmount: 0, tdsAmount: 0 }), [glTableRows])
+  }), { localAmount: 0, baseAmount: 0, tdsAmount: 0 }), [glTableRows])
 
   const glColumns = [
     { key: 'glAccount', header: 'GL Account', render: (row) => (
@@ -599,8 +600,9 @@ export default function TDSCaseBuilder() {
     { key: 'profitCenter', header: 'Profit Center', sortValue: (row) => row.profitCenterLabel ?? distinctValues(row.events.map((event) => event.profitCenter)), render: (row) => (
       <span className="font-mono">{row.profitCenterLabel ?? distinctValues(row.events.map((event) => event.profitCenter))}</span>
     )},
-    { key: 'baseAmount', header: 'Base Amount', render: (row) => <span className="font-mono">{formatCurrency(row.baseAmount)}</span> },
-    { key: 'tdsAmount', header: 'TDS', render: (row) => <span className="font-mono">{formatCurrency(row.tdsAmount)}</span> },
+    { key: 'localAmount', header: 'Local Amount', cellClassName: 'data-table-amount', render: (row) => <span className="font-mono">{formatCurrency(row.localAmount)}</span> },
+    { key: 'baseAmount', header: 'Base Amount', cellClassName: 'data-table-amount', render: (row) => <span className="font-mono">{formatCurrency(row.baseAmount)}</span> },
+    { key: 'tdsAmount', header: 'TDS', cellClassName: 'data-table-amount', render: (row) => <span className="font-mono">{formatCurrency(row.tdsAmount)}</span> },
     { key: 'rate', header: 'Rate', sortValue: (row) => row.rate ?? -1, render: (row) => (
       <div>
         <span className="font-mono" title={row.rate != null ? 'TDS rate reported by SAP' : 'No SAP TDS rate on these lines'}>
@@ -673,9 +675,9 @@ export default function TDSCaseBuilder() {
     { key: 'eventType', header: 'Event', render: (event) => event.eventType },
     { key: 'debitCredit', header: 'D/C', render: (event) => <span className="font-mono">{event.debitCredit}</span> },
     { key: 'amount', header: 'Document Amount', render: (event) => <EventAmount event={event} /> },
-    { key: 'baseAmount', header: 'Base Amount', render: (event) => <span className="font-mono">{formatCurrency(event.baseAmount)}</span> },
+    { key: 'baseAmount', header: 'Base Amount', cellClassName: 'data-table-amount', render: (event) => <span className="font-mono">{formatCurrency(event.baseAmount)}</span> },
     { key: 'tdsSection', header: 'Section', render: (event) => <span className="font-mono">{event.tdsSection}</span> },
-    { key: 'tdsAmount', header: 'TDS', render: (event) => <span className="font-mono">{formatCurrency(event.tdsAmount)}</span> },
+    { key: 'tdsAmount', header: 'TDS', cellClassName: 'data-table-amount', render: (event) => <span className="font-mono">{formatCurrency(event.tdsAmount)}</span> },
     // Same three rates as the GL Ledger row, per line.
     { key: 'sapRate', header: 'Rate', sortValue: (event) => eventSapRate(event) ?? -1, render: (event) => {
       const rate = eventSapRate(event)
@@ -724,8 +726,9 @@ export default function TDSCaseBuilder() {
     )},
     { key: 'section', header: 'Section', render: (issue) => <span className="font-mono">{issue.section}</span> },
     { key: 'profitCenter', header: 'Profit Center', render: (issue) => <span className="font-mono">{presentValue(issue.profitCenter) || '—'}</span> },
-    { key: 'baseAmount', header: 'Base Amount', render: (issue) => <span className="font-mono">{formatCurrency(issue.baseAmount)}</span> },
-    { key: 'tdsAmount', header: 'TDS', render: (issue) => <span className="font-mono">{formatCurrency(issue.tdsAmount)}</span> },
+    { key: 'localAmount', header: 'Local Amount', cellClassName: 'data-table-amount', render: (issue) => <span className="font-mono">{formatCurrency(issue.localAmount ?? issue.documentAmount)}</span> },
+    { key: 'baseAmount', header: 'Base Amount', cellClassName: 'data-table-amount', render: (issue) => <span className="font-mono">{formatCurrency(issue.baseAmount)}</span> },
+    { key: 'tdsAmount', header: 'TDS', cellClassName: 'data-table-amount', render: (issue) => <span className="font-mono">{formatCurrency(issue.tdsAmount)}</span> },
     { key: 'category', header: 'Issue Type', sortValue: (issue) => getDisplayIssueType(issue), render: (issue) => getDisplayIssueType(issue) },
     { key: 'severity', header: 'Severity', render: (issue) => <StatusBadge label={issue.severity} tone={severityToTone(issue.severity)} /> },
     { key: 'description', header: 'Details', render: (issue) => <span className="case-tds-note case-gl-modal-note" title={issue.description || ''}>{issue.description || '—'}</span> },
@@ -1082,7 +1085,7 @@ export default function TDSCaseBuilder() {
             pageSize={200}
             stateKey="case-builder-gl"
             renderPreHeaderCell={(col) => (
-              col.key === 'baseAmount' || col.key === 'tdsAmount' ? (
+              col.key === 'localAmount' || col.key === 'baseAmount' || col.key === 'tdsAmount' ? (
                 <span className="font-mono case-strong" title={`Total ${col.header} across ${glTableRows.length.toLocaleString()} GL rows`}>
                   {formatCurrency(glTotals[col.key])}
                 </span>

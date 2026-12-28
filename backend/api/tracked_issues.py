@@ -19,6 +19,7 @@ from services import run_summary
 from services.issue_tracker import manual_resolve, tracked_issue_to_dict
 from services.ledger_store import NO_SECTION, financial_year_range, refresh_document_state
 from services.ledger_totals import month_range
+from services.upload_rows import section_aliases
 
 
 router = APIRouter(prefix="/tracked-issues", tags=["Issue History"])
@@ -76,8 +77,11 @@ class _BarFilters:
         if self.vendor:
             query = query.filter(func.coalesce(TrackedIssue.vendor_name, TrackedIssue.vendor_code).in_(self.vendor))
         if self.section:
+            # Issues keep one section; a filter value can be the old one, the new
+            # one or both ("194C / 393(1)6(i)"), so match either name.
             options = [
-                TrackedIssue.section.is_(None) if value == NO_SECTION else TrackedIssue.section == value
+                TrackedIssue.section.is_(None) if value == NO_SECTION
+                else TrackedIssue.section.in_(sorted(section_aliases(value) | {value}))
                 for value in self.section
             ]
             query = query.filter(or_(*options))

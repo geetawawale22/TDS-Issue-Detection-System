@@ -48,6 +48,9 @@ class Transaction(BaseModel):
 
     # --- Amounts ---
     bill_amount: float
+    # SAP Local_Amount (company currency). Display only, never read by the rules;
+    # local_amount_of() falls back to bill_amount when the file has no such column.
+    local_amount: Optional[float] = None
     basic_amount: Optional[float] = None          # TDS calculation base (assumed GST-excluded); may be absent in SAP extracts
     debit_credit: Optional[str] = None            # H / S
     clearing_document: Optional[str] = None
@@ -101,3 +104,9 @@ class Transaction(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+def local_amount_of(txn) -> float:
+    """The line's amount in local currency: Local_Amount, else the document amount."""
+    value = getattr(txn, "local_amount", None)
+    return float(value) if value is not None else float(getattr(txn, "bill_amount", 0) or 0)

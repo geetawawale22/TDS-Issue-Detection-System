@@ -38,6 +38,7 @@ from db.bulk import insert_rows
 from db.models import RuleRun, TrackedIssue
 from rules.doc_types import CLEARING_DOC_TYPES, PAYMENT_DOC_TYPES, TRANSFER_POSTING_DOC_TYPES
 from rules.tds_rule_engine import _get_financial_year
+from rules.transaction_model import local_amount_of
 
 # Rupee difference within which a correction counts as complete.
 AMOUNT_TOLERANCE = 1.0
@@ -397,6 +398,7 @@ def _entry_from_issue(issue: dict[str, Any], txn) -> dict[str, Any]:
         "expected_rate": _num(issue.get("expectedRate")),
         "tax_impact": _num(issue.get("taxImpact")),
         "document_amount": _num(txn.bill_amount),
+        "local_amount": _num(local_amount_of(txn)),
         "debit_credit": _side(txn.debit_credit, txn.bill_amount),
         "profit_center": (str(txn.profit_center or "")[:50] or None),
         "description": issue.get("description"),
@@ -775,6 +777,7 @@ def tracked_issue_to_dict(row: TrackedIssue) -> dict[str, Any]:
         "docType": row.doc_type,
         "profitCenter": row.profit_center,
         "documentAmount": as_float(row.document_amount),
+        "localAmount": as_float(row.local_amount if row.local_amount is not None else row.document_amount),
         "debitCredit": row.debit_credit,
         "category": row.category,
         "issueType": row.issue_type,

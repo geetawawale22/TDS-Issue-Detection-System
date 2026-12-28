@@ -620,6 +620,7 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
               <th>Posting Date</th>
               <th>Section</th>
               <th>Profit Center</th>
+              <th>Local Amt</th>
               <th>Base Amt</th>
               <th>TDS (₹)</th>
               <th>Rate (Applied → Expected)</th>
@@ -648,6 +649,7 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
                 <td className="issue-history-small">{row.postingDate ? formatDate(row.postingDate) : '—'}</td>
                 <td className="font-mono issue-history-small">{row.section || '—'}</td>
                 <td className="font-mono issue-history-small">{row.profitCenter || '—'}</td>
+                <td className="font-mono issue-history-small issue-history-num">{row.localAmount != null ? formatCurrency(row.localAmount) : '—'}</td>
                 <td className="font-mono issue-history-small issue-history-num">{row.baseAmount != null ? formatCurrency(row.baseAmount) : '—'}</td>
                 <td className="font-mono issue-history-small issue-history-num">{formatCurrency(Math.abs(Number(row.tdsAmount) || 0))}</td>
                 <td className="font-mono issue-history-small">{formatRate(row.appliedRate)} → {formatRate(row.expectedRate)}</td>

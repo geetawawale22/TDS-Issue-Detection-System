@@ -48,7 +48,8 @@ def db():
             section=["194C", "194J", None][index % 3], section_label=["194C / 393", "194J", None][index % 3],
             sap_rate=2 if index % 4 else None, profit_center=f"PC{index % 5}" if index % 7 else None,
             doc_type=["KR", "re"][index % 2], vendor_code=f"V{index % 4}", vendor_name=f"Vendor {index % 4}" if index % 4 else None,
-            base_amount=100 * index, tds_amount=2 * index if index % 5 else 0, has_open_issue=index % 6 == 0, event="{}",
+            local_amount=10 * index - 255, base_amount=100 * index, tds_amount=2 * index if index % 5 else 0,
+            has_open_issue=index % 6 == 0, event="{}",
         ))
     for index in range(48):
         dates = sorted(day for day in (days[(2 * index) % 8], days[(2 * index + 1) % 8]) if day)
@@ -232,3 +233,23 @@ def test_gl_description_matches_without_leading_zeros(db):
     db.commit()
     rows = ledger.gl_ledger(_filters(), ADMIN, db)["items"]
     assert {row["glAccount"]: row["glAccountDescription"] for row in rows} == {"16060001": "Sundry Creditors - Expenses/Services", "GL1": None}
+
+
+def test_gl_ledger_local_amount_is_the_net_of_its_lines(db):
+    expected = {gl: float(sum(10 * index - 255 for index in range(96) if index % 2 == int(gl[-1]))) for gl in ("GL0", "GL1")}
+    totals = {}
+    for row in ledger.gl_ledger(_filters(), ADMIN, db)["items"]:
+        totals[row["glAccount"]] = totals.get(row["glAccount"], 0) + row["localAmount"]
+    assert totals == expected
+    rebuild_totals(db, ["1001", "1079"])
+    mark_ready(db, ["1001", "1079"])
+    db.commit()
+    stored = {}
+    for row in ledger.gl_ledger(_filters(), ADMIN, db)["items"]:
+        stored[row["glAccount"]] = stored.get(row["glAccount"], 0) + row["localAmount"]
+    assert stored == expected
+
+
+def test_section_filter_options_show_old_and_new_section(db):
+    options = ledger.ledger_filter_options(company_code="", financial_year="", current_user=ADMIN, db=db)
+    assert options["sections"] == ["194C / 393", "194J"]

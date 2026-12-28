@@ -325,6 +325,7 @@ class TrackedIssue(Base):
     # Original document's amount and side (S/H): a later credit memo or reversal
     # on the other side is measured against these.
     document_amount = Column(Numeric(18, 2), nullable=True)
+    local_amount = Column(Numeric(18, 2), nullable=True)  # SAP Local_Amount (company currency)
     debit_credit = Column(String(1), nullable=True)
     profit_center = Column(String(50), nullable=True)
     description = Column(Text, nullable=True)
@@ -414,6 +415,7 @@ class LedgerLine(Base):
     section = Column(String(100), nullable=True)
     section_label = Column(String(150), nullable=True)
     amount = Column(Numeric(18, 2), nullable=False, default=0)
+    local_amount = Column(Numeric(18, 2), nullable=True)  # SAP Local_Amount (company currency)
     base_amount = Column(Numeric(18, 2), nullable=True)
     tds_amount = Column(Numeric(18, 2), nullable=False, default=0)
     sap_rate = Column(Numeric(9, 4), nullable=True)
@@ -451,7 +453,7 @@ class LedgerLine(Base):
         Index(
             "ix_ledger_lines_totals", "company_code", "posting_date", "gl_account", "section", "section_label",
             "sap_rate", "ldc_certificate", "ldc_rate", "ldc_expected_rate", "profit_center", "doc_type",
-            "base_amount", "tds_amount", "rate_check_na", "has_open_issue",
+            "base_amount", "tds_amount", "rate_check_na", "has_open_issue", "local_amount",
         ),
         Index("ix_ledger_lines_vendor_totals", "company_code", "posting_date", "vendor_code", "vendor_name", "tds_amount"),
         # Lines whose issue was resolved since (issue flags after a run).
@@ -531,6 +533,8 @@ class LedgerTotal(Base):
     profit_center = Column(String(50), nullable=True)
     doc_type = Column(String(10), nullable=True)  # upper case
     row_count = Column(Integer, nullable=False, default=0)
+    # Net SAP Local_Amount of the lines (each SAP line once).
+    local_amount = Column(Numeric(20, 2), nullable=False, default=0, server_default="0")
     base_amount = Column(Numeric(20, 2), nullable=False, default=0)
     tds_amount = Column(Numeric(20, 2), nullable=False, default=0)
     deducted_rows = Column(Integer, nullable=False, default=0)

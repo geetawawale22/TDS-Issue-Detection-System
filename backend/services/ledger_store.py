@@ -36,6 +36,7 @@ from sqlalchemy.orm import Session
 
 from db.bulk import insert_rows
 from db.models import GLAccountDescription, LedgerGroup, LedgerLine, StoredTotalsState, TrackedIssue
+from rules.transaction_model import local_amount_of
 from services.issue_tracker import fiscal_year_for
 from services.ledger_totals import mark_dirty, month_number, rebuild_after_correction, rebuild_and_commit
 from services.report_lines import REPORT_ROWS_LOCK, backfill_report_lines, refresh_report_state, replace_report_lines
@@ -169,6 +170,9 @@ def _line_from_transaction(txn, event_type: str, event: dict[str, Any], run_id: 
         "section": _text(event.get("tdsSection"), 100),
         "section_label": section_label(event.get("legacySection"), event.get("newSection"))[:150],
         "amount": float(txn.bill_amount or 0.0),
+        # Counted once per SAP line: a second withholding row of the line keeps 0
+        # (set in save_run_lines), so the GL Ledger total never doubles it.
+        "local_amount": local_amount_of(txn),
         "base_amount": float(base) if base is not None else None,
         "tds_amount": abs(float(txn.tds_deducted_amount or 0.0)),
         "sap_rate": _rate(event.get("sapRate")),
@@ -273,6 +277,8 @@ def save_run_lines(
         for position, withholding in enumerate(sorted(entries)):
             line = entries[withholding]
             line["is_primary_entry"] = position == 0
+            if position:
+                line["local_amount"] = 0.0
             previous = by_withholding.get(withholding)
             if previous is None or previous.id in claimed:
                 # Reuse a row from before withholding types were saved, or one SAP stopped sending.

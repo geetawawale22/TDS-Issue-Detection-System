@@ -107,3 +107,24 @@ def test_line_item_without_leading_zeros_is_the_same_line(db):
     _save(db, [{**row, "Line_Item": "1"} for row in TWO_TAXES], run_id=2)
     assert db.query(LedgerLine).count() == 2
     assert {line.line_item for line in db.query(LedgerLine)} == {"001"}
+
+
+def test_local_amount_is_read_from_sap_and_counted_once_per_line(db):
+    # Local_Amount (company currency) is kept apart from the document amount.
+    rows = [{**row, "Document_Amount": -120, "Local_Amount": -10000} for row in TWO_TAXES]
+    txns = build_transactions_from_sap_export(rows)
+    assert {(txn.bill_amount, txn.local_amount) for txn in txns} == {(-120.0, -10000.0)}
+    assert ledger_event(txns[0], classify_event(txns[0]), None)["localAmount"] == -10000.0
+
+    # A second withholding row of the same SAP line keeps 0, so the GL total counts it once.
+    _save(db, rows)
+    lines = db.query(LedgerLine).order_by(LedgerLine.withholding_tax_type).all()
+    assert [(l.withholding_tax_type, float(l.local_amount)) for l in lines] == [("CI", -10000.0), ("LI", 0.0)]
+
+
+def test_local_amount_falls_back_to_document_amount():
+    from rules.transaction_model import local_amount_of
+
+    rows = [{key: value for key, value in TWO_TAXES[0].items() if key != "Local_Amount"} | {"Document_Amount": -500}]
+    txn = build_transactions_from_sap_export(rows)[0]
+    assert txn.local_amount is None and local_amount_of(txn) == -500.0

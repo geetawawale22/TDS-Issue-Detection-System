@@ -29,6 +29,8 @@ COLUMN_ALIASES = {
     "gl_description": ("GL_Description", "GLDescription", "GL_Desc"),
     "gl_account_description": ("GL_Account_Description", "GLAccountDescription", "GL_Account_Desc"),
     "description": ("Description", "Line_Item_Text", "Item_Text", "SGTXT"),
+    # SAP amount in company (local, INR) currency; shown on screen only.
+    "local_amount": ("Local_Amount", "Amount_Local_Currency", "Amount_In_Local_Currency", "DMBTR"),
     "bill_amount": ("Bill_Amount", "bill_amount", "Document_Amount", "Local_Amount", "Amount", "Amount_Document_Currency", "Amount_Local_Currency"),
     "basic_amount": ("Basic_Amount", "basic_amount", "TDS_Base_Amount", "Withholding_Tax_Base_Amount"),
     "withholding_tax_base_amount": ("Withholding_Tax_Base_Amount",),
@@ -560,6 +562,7 @@ def build_transactions_from_sap_rows(raw_rows: List[dict]) -> List[Transaction]:
             hsn_sac_code=str(get("hsn_sac_code") or "").strip() or None,
 
             bill_amount=float(get("bill_amount") or 0),
+            local_amount=_safe_float(get("local_amount")),
             basic_amount=float(get("basic_amount") or 0),
             debit_credit=str(get("debit_credit") or "").strip() or None,
             clearing_document=_doc_ref(get("clearing_document")),
@@ -695,6 +698,7 @@ def build_transactions_from_sap_export(raw_rows: List[dict]) -> List[Transaction
             description=str(get("description") or "").strip() or None,
 
             bill_amount=_safe_float(get("bill_amount")) or 0.0,
+            local_amount=_safe_float(get("local_amount")),
             basic_amount=_safe_float(get("basic_amount")),  # None if blank — do NOT fall back to bill_amount (GST-inclusive), that produces false positives
             debit_credit=str(get("debit_credit") or "").strip() or None,
             clearing_document=_doc_ref(get("clearing_document")),

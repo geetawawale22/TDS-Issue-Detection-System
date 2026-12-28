@@ -33,8 +33,9 @@
   --color-info-bg:       #EFF6FF;
 
   /* Typography */
-  --font-sans:  'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono:  'JetBrains Mono', 'IBM Plex Mono', Consolas, monospace;
+  /* Windows (Segoe UI, Consolas) and Ubuntu (Ubuntu, DejaVu) fallbacks when the web fonts cannot load. */
+  --font-sans:  'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Ubuntu, Roboto, 'Noto Sans', 'Liberation Sans', Arial, sans-serif;
+  --font-mono:  'JetBrains Mono', 'IBM Plex Mono', Consolas, 'Cascadia Mono', 'Ubuntu Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace;
 
   /* Sizing */
   --sidebar-width:          220px;

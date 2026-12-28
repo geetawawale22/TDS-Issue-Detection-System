@@ -134,6 +134,11 @@ function normaliseRateForDisplay(rate) {
     : rounded
 }
 
+// SAP Local_Amount; rows saved before it was kept show their document amount (the same for INR).
+function localAmountOf(row) {
+  return row.localAmount ?? row.billAmount ?? row.amount ?? row.documentAmount
+}
+
 function SectionCell({ issue }) {
   const oldSection = issue.legacySection || issue.ruleSection
   const newSection = issue.newSection
@@ -288,6 +293,9 @@ function serverTableRow(row, view, rowNumber) {
     ...row,
     _rowNumber: rowNumber,
     id: `${view}-${row.rowIndex}`,
+    // Rows saved before they carried both sections: take them from the row's issue.
+    legacySection: row.legacySection ?? matchingIssue?.legacySection,
+    newSection: row.newSection ?? matchingIssue?.newSection,
     issueId: matchingIssue?.id,
     severity: matchingIssue?.severity,
     issueTypeLabel: matchingIssue ? getDisplayIssueType(matchingIssue) : null,
@@ -1028,8 +1036,9 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
     )},
     { key: 'docType', header: 'Doc Type', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{r.docType || '—'}</span> },
     { key: 'section',      header: 'Section',  render: (r) => <SectionCell issue={r} /> },
-    { key: 'baseAmount',   header: 'Base Amt', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.baseAmount)}</span> },
-    { key: 'tdsAmount',    header: 'TDS (₹)',  render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.tdsAmount)}</span> },
+    { key: 'localAmount', header: 'Local Amt', cellClassName: 'data-table-amount', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(localAmountOf(r))}</span> },
+    { key: 'baseAmount',   header: 'Base Amt', cellClassName: 'data-table-amount', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.baseAmount)}</span> },
+    { key: 'tdsAmount',    header: 'TDS (₹)',  cellClassName: 'data-table-amount', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.tdsAmount)}</span> },
     { key: 'category', header: 'Issue Type', render: (r) => {
       const Icon = SEVERITY_ICON[r.severity] ?? AlertTriangle
       const displayType = getDisplayIssueType(r)
@@ -1066,10 +1075,11 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
     { key: 'docType', header: 'Doc Type', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{r.docType || '—'}</span> },
     // Temporarily hidden from the Issues UI. Keep this column definition for future restore.
     // { key: 'poNo', header: 'PO No.', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{r.poNo || r.poNumber || '-'}</span> },
-    { key: 'section', header: 'Section', render: (r) => <span className="font-mono issues-section-single">{r.section}</span> },
+    { key: 'section', header: 'Section', render: (r) => <SectionCell issue={r} /> },
     { key: 'profitCenter', header: 'Profit Center', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{r.profitCenter || '—'}</span> },
-    { key: 'baseAmount', header: 'Base Amt', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.baseAmount)}</span> },
-    { key: 'tdsAmount', header: 'TDS (₹)', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.tdsAmount)}</span> },
+    { key: 'localAmount', header: 'Local Amt', cellClassName: 'data-table-amount', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(localAmountOf(r))}</span> },
+    { key: 'baseAmount', header: 'Base Amt', cellClassName: 'data-table-amount', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.baseAmount)}</span> },
+    { key: 'tdsAmount', header: 'TDS (₹)', cellClassName: 'data-table-amount', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.tdsAmount)}</span> },
     // TDS Note is shown only in the "TDS Not Deducted", "Skipped" and
     // "TDS Not Applicable" views (not "Issues - TDS Not Deducted").
     ...(['tds_not_deducted', 'skipped', 'passed_not_deducted'].includes(validationView) ? [
@@ -1184,6 +1194,8 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
         return {
           ...row,
           id: `${validationView}-${index}-${row.id || row.docNo || 'row'}`,
+          legacySection: row.legacySection ?? matchingIssue?.legacySection,
+          newSection: row.newSection ?? matchingIssue?.newSection,
           issueId: matchingIssue?.id,
           severity: matchingIssue?.severity,
           issueTypeLabel: matchingIssue ? getDisplayIssueType(matchingIssue) : null,

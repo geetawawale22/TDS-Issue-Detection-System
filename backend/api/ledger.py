@@ -533,6 +533,7 @@ def gl_ledger(
             "rate": key["rate"],
             "ldc": ldc,
             "rowCount": row_count,
+            "localAmount": _num(row.local_amount),
             "baseAmount": _num(row.base_amount),
             "tdsAmount": _num(row.tds_amount),
             "calculatedRate": (_num(row.checked_tds) / checked_base * 100) if checked_base > 0 else None,
@@ -651,7 +652,8 @@ def ledger_filter_options(
         "issueCategories": issue_categories,
         "hasData": has_lines,
         "vendors": distinct(func.coalesce(vendor_source.vendor_name, vendor_source.vendor_code), vendor_conditions),
-        "sections": distinct(source.section, conditions),
+        # "194C / 393(1)6(i)": the old and the new section together, as the lines keep it.
+        "sections": distinct(func.coalesce(source.section_label, source.section), [*conditions, source.section.isnot(None)]),
         "profitCenters": distinct(source.profit_center, conditions),
         "docTypes": distinct(func.upper(source.doc_type), conditions),
     }
