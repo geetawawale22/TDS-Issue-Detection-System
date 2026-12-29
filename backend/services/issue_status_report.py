@@ -84,7 +84,7 @@ def _conditions(db: Session, filters: ReportFilters, tab: str = "all", age: str 
             like = f"%{_like(term)}%"
             conditions.append(or_(*(func.lower(column).like(like, escape="!") for column in (
                 TrackedIssue.doc_no, TrackedIssue.vendor_name, TrackedIssue.vendor_code, TrackedIssue.vendor_pan,
-                TrackedIssue.category, TrackedIssue.section, TrackedIssue.resolution_note, TrackedIssue.correction_docs,
+                TrackedIssue.category, TrackedIssue.other_categories, TrackedIssue.section, TrackedIssue.resolution_note, TrackedIssue.correction_docs,
             ))))
     return conditions
 

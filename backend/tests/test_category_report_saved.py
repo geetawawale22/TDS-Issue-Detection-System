@@ -165,3 +165,49 @@ def test_reports_page_search_narrows_counts_and_rows(db):
     assert len(category_rows(db, filters)["items"]) == 1
     # The viewer's own search applies on top of the page's.
     assert category_rows(db, filters, search="no such doc")["items"] == []
+
+
+@pytest.mark.parametrize("status, tds, category", [
+    ("passed", 167, "properly_deducted"), ("passed", 0, "not_applicable"), ("issue", 0, "ldc"),
+])
+def test_ldc_category_holds_only_issues(db, status, tds, category):
+    # Rows saved while correct LDC rows were filed under LDC move out of it.
+    _save(db, {**REPORT, "status": status, "reportCategory": "ldc", "tdsAmount": tds})
+    assert _counts(db) == {category: 1}
+    assert [row["reportCategory"] for row in _rows(db)] == [category]
+
+
+_CERTIFICATE = {"ldcCertificate": "1AC0425LYY", "ldcValidFrom": "2025-04-01", "ldcValidTo": "2026-03-31"}
+
+
+@pytest.mark.parametrize("posted, shown", [
+    ("2026-01-07", "1AC0425LYY"), ("2025-04-01", "1AC0425LYY"), ("2026-03-31", "1AC0425LYY"),
+    ("2026-04-01", None), ("2025-03-31", None),
+])
+def test_ldc_certificate_is_shown_only_when_active_on_the_posting_date(db, posted, shown):
+    _save(db, {**REPORT, **_CERTIFICATE, "postingDate": posted, "withholdingTaxCode": "C1"})
+    row = _rows(db)[0]
+    assert (row["activeLdcCertificate"], row["withholdingTaxCode"]) == (shown, "C1")
+
+
+@pytest.mark.parametrize("pan, values, starts", [
+    ("AAXFM1434F", {"status": "issue", "deductedRate": 1.0, "tdsAmount": 100, "applicableRate": 2.0},
+     "If 4th letter of PAN is C, F, T or A then 2% TDS is to be deducted; if P or H then 1%. "
+     "In the given case, 4th letter is F, but TDS is deducted at only 1% instead of 2%. Old remark"),
+    ("BOJPG9805F", {"status": "issue", "deductedRate": 2.0, "tdsAmount": 200, "applicableRate": 1.0},
+     "If 4th letter of PAN is C, F, T or A then 2% TDS is to be deducted; if P or H then 1%. "
+     "In the given case, 4th letter is P, but TDS is deducted at 2% instead of 1%. Old remark"),
+    ("AAACV1234F", {"status": "issue", "deductedRate": None, "tdsAmount": 0, "applicableRate": 2.0},
+     "If 4th letter of PAN is C, F, T or A then 2% TDS is to be deducted; if P or H then 1%. "
+     "In the given case, 4th letter is C, so 2% TDS is due, but no TDS is deducted. Old remark"),
+    ("AAACV1234F", {"status": "passed", "deductedRate": 2.0, "tdsAmount": 200, "applicableRate": 2.0},
+     "4th letter of PAN is C, so the normal TDS rate is 2%. Old remark"),
+    # An active certificate sets the rate, so the PAN gives only the normal one.
+    ("AAACV1234F", {"status": "issue", "deductedRate": 2.0, "tdsAmount": 200, "applicableRate": 1.35, **_CERTIFICATE},
+     "4th letter of PAN is C, so the normal TDS rate is 2%. Old remark"),
+    ("—", {"status": "issue", "applicableRate": 20.0}, "Old remark"),
+    ("AAACV1234F", {"status": "passed", "applicableSection": "194J", "applicableRate": 10.0}, "Old remark"),
+])
+def test_remark_explains_the_rate_by_the_pan_4th_letter(db, pan, values, starts):
+    _save(db, {**REPORT, "vendorPan": pan, "applicableSection": "194C", "remark": "Old remark", **values})
+    assert _rows(db)[0]["remark"] == starts

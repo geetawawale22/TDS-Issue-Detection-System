@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
-import { X, Download, FileSpreadsheet } from 'lucide-react'
+import { X, FileSpreadsheet } from 'lucide-react'
 import DataTable from '@/components/Common/DataTable'
+import { ScreenLoader } from '@/components/Common/PageLoader'
 import SearchInput from '@/components/Common/SearchInput'
 import ExportPeriodDialog from '@/components/Common/ExportPeriodDialog'
 import StatusBadge from '@/components/Common/StatusBadge'
@@ -43,7 +44,7 @@ export default function IssueStatusReportModal({ title, description, scope, summ
   const [activeTab, setActiveTab] = useState('all')
   const [ageFilter, setAgeFilter] = useState(null)
   const [search, setSearch] = useState('')
-  const [exportFormat, setExportFormat] = useState(null)
+  const [exportOf, setExportOf] = useState(null) // 'tab' | 'all' while the period dialog is open
 
   const tabs = issueStatusTabs(summary)
   const tab = tabs.find((t) => t.id === activeTab) ?? tabs[0]
@@ -63,18 +64,17 @@ export default function IssueStatusReportModal({ title, description, scope, summ
 
   async function runExport(period, onProgress) {
     const suffix = periodFileSuffix(period)
-    const csv = exportFormat === 'csv'
+    const tabOnly = exportOf === 'tab'
     const fileTab = tab.id === 'all' ? 'all' : tab.sheet.toLowerCase().replace(/[^a-z0-9]+/g, '-')
     await exportReport({
       kind: 'issue-status',
       scope,
       period,
-      format: exportFormat,
-      filename: csv ? `${filenameBase}-${fileTab}${suffix}.csv` : `${filenameBase}${suffix}.xlsx`,
-      view: csv ? view : {},
+      filename: `${filenameBase}${tabOnly ? `-${fileTab}` : ''}${suffix}.xlsx`,
+      tab: tabOnly ? { view, sheetName: tab.sheet } : undefined,
       onProgress,
     })
-    setExportFormat(null)
+    setExportOf(null)
   }
 
   return (
@@ -140,19 +140,19 @@ export default function IssueStatusReportModal({ title, description, scope, summ
               className="btn btn-outline btn-sm"
               type="button"
               disabled={allTotal === 0}
-              onClick={() => setExportFormat('csv')}
+              onClick={() => setExportOf('tab')}
               title="Download this tab (with the search and age filter) for a month or date range"
             >
-              <Download size={12} />CSV (this tab)
+              <FileSpreadsheet size={12} />Excel (this tab)
             </button>
             <button
               className="btn btn-outline btn-sm"
               type="button"
               disabled={allTotal === 0}
-              onClick={() => setExportFormat('excel')}
+              onClick={() => setExportOf('all')}
               title="Summaries by age, category and vendor, then one sheet per status"
             >
-              <FileSpreadsheet size={12} />Excel (all sheets)
+              <FileSpreadsheet size={12} />Excel (all tabs)
             </button>
           </div>
         </div>
@@ -163,7 +163,8 @@ export default function IssueStatusReportModal({ title, description, scope, summ
             data={items}
             pageSize={PAGE_SIZE}
             server={rows.server}
-            emptyState={rows.loading ? <div className="data-table-empty">Loading issues…</div> : (
+            rowStep={100}
+            emptyState={rows.loading ? <div className="data-table-empty" /> : (
               <div className="empty-state">
                 <div className="empty-state-title">{rows.error ? 'Could not load the issues' : 'No issues here'}</div>
                 <div className="empty-state-desc">{rows.error || `Nothing in the current filters is ${tab.label.toLowerCase()}.`}</div>
@@ -173,16 +174,17 @@ export default function IssueStatusReportModal({ title, description, scope, summ
         </div>
       </div>
 
-      {exportFormat && (
+      {rows.loading && <ScreenLoader label="Loading issues…" />}
+
+      {exportOf && (
         <ExportPeriodDialog
-          format={exportFormat}
           reportName={title}
-          note={exportFormat === 'csv'
+          note={exportOf === 'tab'
             ? `${tab.label} tab${search.trim() || ageFilter ? ', search / age filter applied' : ''}`
             : 'Summaries by age, category and vendor, then one sheet per status'}
-          source={exportSource('issue-status', scope, exportFormat === 'csv' ? total : allTotal, exportFormat === 'csv' ? view : {})}
+          source={exportSource('issue-status', scope, exportOf === 'tab' ? total : allTotal, exportOf === 'tab' ? view : {})}
           recordLabel="issues"
-          onCancel={() => setExportFormat(null)}
+          onCancel={() => setExportOf(null)}
           onExport={runExport}
         />
       )}

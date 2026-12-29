@@ -3,7 +3,7 @@ import usePersistedState from '@/hooks/usePersistedState'
 import Breadcrumb from '@/components/Common/Breadcrumb'
 import { useSelector } from 'react-redux'
 import {
-  FileBarChart, FileSpreadsheet, FileText, Eye, Download, Search, Users, IdCard, LayoutList,
+  FileBarChart, FileSpreadsheet, Eye, Search, Users, IdCard, LayoutList,
   SlidersHorizontal, RotateCcw, ClipboardCheck,
 } from 'lucide-react'
 import LiveDataBadge from '@/components/Common/LiveDataBadge'
@@ -16,7 +16,7 @@ import CategoryReportModal from './CategoryReportModal'
 import IssueStatusReportModal from './IssueStatusReportModal'
 import { selectFyScopedIssues, selectIsLive } from '@/redux/slices/issuesSlice'
 import reportsService, { reportParams } from '@/services/reportsService'
-import { downloadCsv, downloadExcel, downloadPdf } from '@/utils/csvExport'
+import { downloadExcel } from '@/utils/csvExport'
 import { buildVendorMonthlyReport, buildPanLevelReport, categoryTabs } from '@/utils/reportBuilders'
 import { issueStatusTabs } from '@/utils/issueStatusReport'
 import { exportReport as exportSavedReport, exportSource, useServerData } from './reportData'
@@ -41,7 +41,7 @@ const ISSUE_REPORT_BUILDERS = {
   'pan-level': buildPanLevelReport,
 }
 
-// Reports with their own viewer and a multi-sheet Excel (no PDF).
+// Reports with their own viewer and a multi-sheet Excel.
 const SAVED_REPORT_KINDS = new Set(['category', 'issue-status'])
 
 const EMPTY_FILTERS = { dateFrom: '', dateTo: '', month: '', companyCodes: 'all', vendorCode: 'all', section: 'all', search: '' }
@@ -211,10 +211,10 @@ export default function Reports() {
         name: 'TDS Category Report',
         type: 'Exception',
         icon: LayoutList,
-        description: 'Every saved transaction (all runs, selected FY) by business category - Properly Deducted, Not Applicable, Short, Excess, LDC, Not Deducted, 100% / Partial TDS on Advance - with TDS applicable vs deducted.',
+        description: 'Every saved transaction (all runs, selected FY) by business category - Properly Deducted, Not Applicable, Short, Excess, Not Deducted as per LDC, Not Deducted, 100% / Partial TDS on Advance - with TDS applicable vs deducted.',
         period: savedPeriod(savedCategory, 'No saved lines'),
         filenameBase: `tds-category-report${scopeSuffix}`,
-        rowCount: categoryTabList[0].count,
+        rowCount: categoryTabList.reduce((sum, t) => sum + t.count, 0),
         preparing: Boolean(savedCategory.data?.preparing),
         linesWithoutReport: savedCategory.data?.linesWithoutReport || 0,
         loadError: savedCategory.error,
@@ -261,18 +261,15 @@ export default function Reports() {
   // Every export asks for a month or date range first (ExportPeriodDialog);
   // the report is then built from the rows in that period only.
   async function runExport(period, onProgress) {
-    const { format } = exportRequest
     const report = exportReport
     const base = `${report.filenameBase}${periodFileSuffix(period)}`
     if (SAVED_REPORT_KINDS.has(report.kind)) {
       await exportSavedReport({
-        kind: report.kind, scope, period, format, filename: `${base}.${format === 'excel' ? 'xlsx' : 'csv'}`, onProgress,
+        kind: report.kind, scope, period, filename: `${base}.xlsx`, onProgress,
       })
     } else {
       const { columns, rows } = ISSUE_REPORT_BUILDERS[report.id](rowsInPeriod(issues, period))
-      if (format === 'csv') downloadCsv(`${base}.csv`, columns, rows)
-      else if (format === 'excel') downloadExcel(`${base}.xlsx`, columns, rows)
-      else downloadPdf(`${base}.pdf`, report.name, columns, rows)
+      downloadExcel(`${base}.xlsx`, columns, rows)
     }
     setExportRequest(null)
   }
@@ -429,7 +426,7 @@ export default function Reports() {
                 )}
                 {isCategory && rowCount > 0 && (
                   <div className="report-category-chips">
-                    {categoryTabList.slice(1).filter((t) => t.count > 0).map((t) => (
+                    {categoryTabList.filter((t) => t.count > 0).map((t) => (
                       <span key={t.id} className="report-category-chip">
                         {t.label} <strong>{t.count.toLocaleString()}</strong>
                       </span>
@@ -465,29 +462,11 @@ export default function Reports() {
                     className="btn btn-outline btn-sm report-action-btn"
                     type="button"
                     disabled={noRows}
-                    onClick={() => setExportRequest({ reportId: report.id, format: 'csv' })}
-                  >
-                    <Download size={12} />CSV
-                  </button>
-                  <button
-                    className="btn btn-outline btn-sm report-action-btn"
-                    type="button"
-                    disabled={noRows}
-                    onClick={() => setExportRequest({ reportId: report.id, format: 'excel' })}
-                    title={isCategory ? 'Summary, All and one sheet per category' : isIssueStatus ? 'Summaries by age, category and vendor, then one sheet per status' : undefined}
+                    onClick={() => setExportRequest({ reportId: report.id })}
+                    title={isCategory ? 'Summary and one sheet per category' : isIssueStatus ? 'Summaries by age, category and vendor, then one sheet per status' : undefined}
                   >
                     <FileSpreadsheet size={12} />Excel
                   </button>
-                  {!isSaved && (
-                    <button
-                      className="btn btn-outline btn-sm report-action-btn"
-                      type="button"
-                      disabled={noRows}
-                      onClick={() => setExportRequest({ reportId: report.id, format: 'pdf' })}
-                    >
-                      <FileText size={12} />PDF
-                    </button>
-                  )}
                 </div>
               </div>
             )
@@ -523,16 +502,15 @@ export default function Reports() {
           rows={openReport.rows}
           filenameBase={openReport.filenameBase}
           onClose={() => setOpenReportId(null)}
-          onExport={(format) => setExportRequest({ reportId: openReport.id, format })}
+          onExport={() => setExportRequest({ reportId: openReport.id })}
         />
       )}
       {exportReport && (
         <ExportPeriodDialog
-          format={exportRequest.format}
           reportName={exportReport.name}
-          note={exportReport.kind === 'category' && exportRequest.format === 'excel'
-            ? 'Summary, All and one sheet per category'
-            : exportReport.kind === 'issue-status' && exportRequest.format === 'excel'
+          note={exportReport.kind === 'category'
+            ? 'Summary and one sheet per category'
+            : exportReport.kind === 'issue-status'
               ? 'Summaries by age, category and vendor, then one sheet per status'
               : undefined}
           rows={issues}

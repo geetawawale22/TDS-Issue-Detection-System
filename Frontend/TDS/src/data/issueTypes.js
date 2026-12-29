@@ -526,6 +526,12 @@ const CATEGORY_ACTIONS = {
   'LDC Limit 80% Utilized — Warning': 'The LDC certificate limit is 80% used — keep track of upcoming payments against the remaining limit.',
 }
 
+/** Every issue type on the line, for display: a line failing several rules is one issue (otherCategories). */
+export function getIssueTypeText(issue) {
+  return [getDisplayIssueType(issue), ...(issue.otherCategories || []).map((category) => ISSUE_DISPLAY_LABELS[category] || category)]
+    .filter(Boolean).join(' | ')
+}
+
 // Shown when an issue type has no specific action (also the backend's general advice).
 const DEFAULT_ACTION = 'Review the transaction and correct the TDS entry where required.'
 
@@ -632,14 +638,14 @@ export function issueTypeFilterValuesFor(type) {
  */
 export function issueTypeFilterOptionsFor(issues = [], selected = 'all') {
   const present = new Set(issues.flatMap((issue) => (
-    [getDisplayIssueType(issue), issue.category, issue.issueTypeLabel, issue.issueType].filter(Boolean)
+    [getDisplayIssueType(issue), issue.category, issue.issueTypeLabel, issue.issueType, ...(issue.otherCategories || [])].filter(Boolean)
   )))
   const keep = new Set(Array.isArray(selected) ? selected : selected && selected !== 'all' ? [selected] : [])
   const options = issueTypeFilterOptions().filter(([value]) => (
     keep.has(value) || value.split(MULTI_CATEGORY_DELIMITER).some((category) => present.has(category))
   ))
   const covered = new Set(issueTypeFilterOptions().flatMap(([value]) => value.split(MULTI_CATEGORY_DELIMITER)))
-  const extra = [...new Set(issues.map((issue) => issue.category).filter((category) => category && !covered.has(category)))]
+  const extra = [...new Set(issues.flatMap((issue) => [issue.category, ...(issue.otherCategories || [])]).filter((category) => category && !covered.has(category)))]
     .sort()
     .map((category) => [category, category])
   return [...options, ...extra]

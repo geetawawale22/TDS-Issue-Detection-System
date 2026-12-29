@@ -62,12 +62,19 @@ const reportsService = {
   /** Every row of a view, page by page: `onPage(rows)` for each. `tabs` are read one after the other. */
   async eachPage(kind, params, view, tabs, onPage) {
     for (const tab of tabs) {
-      for (let page = 1; ; page += 1) {
-        const { data } = await api.get(`/reports/${kind}/rows`, {
+      const load = (page) => {
+        const request = api.get(`/reports/${kind}/rows`, {
           params: { ...params, ...view, tab, page, page_size: EXPORT_PAGE_SIZE, totals: false }, ...quiet,
         })
-        if (data.items.length) onPage(data.items)
-        if (data.items.length < EXPORT_PAGE_SIZE) break
+        request.catch(() => {}) // reported where it is awaited; not if the export stopped before
+        return request
+      }
+      let next = load(1)
+      for (let page = 1; next; page += 1) {
+        const { items } = (await next).data
+        // The next page loads while this one is written.
+        next = items.length < EXPORT_PAGE_SIZE ? null : load(page + 1)
+        if (items.length) onPage(items)
       }
     }
   },

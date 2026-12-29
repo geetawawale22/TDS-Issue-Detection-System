@@ -95,7 +95,7 @@ def test_excess_deducted_when_rate_above_applicable():
     assert fields["reportCategory"] == EXCESS
 
 
-def test_hundred_percent_ldc_without_tds_is_ldc():
+def test_hundred_percent_ldc_without_tds_is_not_applicable():
     # Business sample: THE AUTOMOTIVE RESEARCH, 194J, 100% LDC, nothing deducted.
     fields = _categorise(_txn(
         vendor_pan="AAATT1989P",
@@ -110,7 +110,8 @@ def test_hundred_percent_ldc_without_tds_is_ldc():
         ldc_exempt_to=date(2026, 3, 31),
     ))
 
-    assert fields["reportCategory"] == LDC
+    # Correct, so not on the LDC sheet (TDS Not Deducted as per LDC): counted as on the Issues page.
+    assert fields["reportCategory"] == NOT_APPLICABLE
 
 
 def test_passed_row_without_tds_is_not_applicable():

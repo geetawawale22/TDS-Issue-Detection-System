@@ -23,6 +23,7 @@ from db.database import get_db
 from db.models import GLAccountDescription, LedgerGroup, LedgerLine, LedgerTotal, LedgerVendorTotal, TrackedIssue, User
 from services.issue_tracker import tracked_issue_to_dict
 from services.ledger_store import NO_SECTION, financial_year_range
+from services.line_issues import raised_as, unpack_categories
 from services.ledger_totals import (
     GL_KEYS, MEASURES, Period, line_measures, month_range, split_period, total_measures, totals_ready,
 )
@@ -139,7 +140,7 @@ def _line_conditions(filters: _Filters, companies: list[str] | None, include_ven
         if filters.severity:
             issue.append(TrackedIssue.severity.in_(filters.severity))
         if filters.issue_type:
-            issue.append(or_(TrackedIssue.category.in_(filters.issue_type), TrackedIssue.issue_type.in_(filters.issue_type)))
+            issue.append(raised_as(filters.issue_type))
         if filters.issue_status:
             issue.append(TrackedIssue.status.in_(filters.issue_status))
         else:
@@ -639,7 +640,7 @@ def ledger_filter_options(
     has_lines = db.query(source.id).filter(*conditions).first() is not None
     # Issue types of the saved issues in the same scope, so the Issue Type filter
     # has its options when the rows are not in the browser (large SAP pull).
-    issue_query = db.query(TrackedIssue.category).filter(TrackedIssue.category.isnot(None))
+    issue_query = db.query(TrackedIssue.category, TrackedIssue.other_categories)
     if companies is not None:
         issue_query = issue_query.filter(TrackedIssue.company_code.in_(companies))
     if company_code.strip():
@@ -647,7 +648,10 @@ def ledger_filter_options(
     period = financial_year_range(financial_year)
     if period:
         issue_query = issue_query.filter(TrackedIssue.posting_date.between(*period))
-    issue_categories = sorted({str(row[0]) for row in issue_query.distinct().limit(500) if str(row[0]).strip()})
+    issue_categories = sorted({
+        name for row in issue_query.distinct().limit(500)
+        for name in (row.category, *unpack_categories(row.other_categories)) if name and name.strip()
+    })
     return {
         "issueCategories": issue_categories,
         "hasData": has_lines,

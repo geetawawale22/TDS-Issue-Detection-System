@@ -59,6 +59,7 @@ from rules.tds_rule_engine import (
 from services.tds_case_builder import build_tds_cases, classify_event
 from rules.doc_types import doc_type_event
 from rules.transaction_model import local_amount_of
+from services.line_issues import combine_issues_per_line
 from services.issue_tracker import build_issue_key, fiscal_year_for, references_other_document, track_rule_run
 from services.ledger_store import grouping_assignment, save_run_lines
 from services import notifications
@@ -2043,6 +2044,11 @@ def run_analysis(
         outcome = correction_results.get(id(txn))
         if outcome and outcome[0] == "issue":
             record(txn, outcome[1], always=True)
+
+    # One issue per line: a line failing several rules is one row with all of them.
+    issues, issue_txns = combine_issues_per_line(db, issues, issue_txns)
+    first_issue_by_transaction_id = {id(txn): issue for issue, txn in zip(issues, issue_txns)}
+    issue_reasons_by_transaction_id = {id(txn): issue["category"] for issue, txn in zip(issues, issue_txns)}
 
     vendors = sorted({issue["vendor"] for issue in issues if issue["vendor"]})
     sections = sorted({issue["section"] for issue in issues if issue["section"] and issue["section"] != "—"})

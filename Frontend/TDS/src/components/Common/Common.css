@@ -1216,6 +1216,41 @@
   background: var(--color-primary-light, #EEF2FF);
 }
 
+/* Coloured column groups (a column's `tone`): dark band, medium header, light
+   cells. The Excel download uses the same colours (TONES in utils/xlsxWriter.js). */
+.data-table .data-table-tone-slate {
+  --tone-band: #CBD5E1;
+  --tone-header: #E2E8F0;
+  --tone-cell: #F1F5F9;
+  --tone-hover: #E2E8F0;
+}
+
+.data-table .data-table-tone-rose {
+  --tone-band: #FDB4BE;
+  --tone-header: #FFDBDF;
+  --tone-cell: #FFF1F2;
+  --tone-hover: #FFDBDF;
+}
+
+.data-table tbody td[class*='data-table-tone-'] {
+  background: var(--tone-cell);
+}
+
+.data-table tbody tr:hover td[class*='data-table-tone-'] {
+  background: var(--tone-hover);
+}
+
+.data-table thead tr.data-table-grouped-header-row th[class*='data-table-tone-'],
+.data-table thead tr.data-table-grouped-header-row th[class*='data-table-tone-']:hover {
+  color: var(--color-text);
+  background: var(--tone-header);
+}
+
+.data-table thead tr.data-table-group-row th.data-table-group-cell[class*='data-table-tone-'],
+.data-table thead tr.data-table-group-row th.data-table-group-cell[class*='data-table-tone-']:hover {
+  background: var(--tone-band);
+}
+
 /* ── Export period dialog (asked before every report export) ── */
 .modal-overlay.export-period-overlay {
   z-index: 60; /* above the report viewer it can open from */

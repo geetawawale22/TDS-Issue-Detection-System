@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { CircleSlash, X } from 'lucide-react'
+import { getIssueTypeText } from '@/data/issueTypes'
 import { formatCurrency } from '@/utils/utils'
 import './Corrections.css'
 
@@ -18,7 +19,7 @@ export default function NotAnIssueDialog({ issue, saving = false, onClose, onCon
             <div className="correction-modal-kicker">Not an Issue</div>
             <h2>Mark this issue as not an issue</h2>
             <div className="font-mono correction-modal-doc">
-              Doc {issue.docNo}{issue.lineItem ? ` · Line ${issue.lineItem}` : ''} · {issue.category || 'Issue'}
+              Doc {issue.docNo}{issue.lineItem ? ` · Line ${issue.lineItem}` : ''} · {getIssueTypeText(issue) || 'Issue'}
             </div>
           </div>
           <button className="issue-drawer-close" type="button" onClick={onClose} disabled={saving} aria-label="Close"><X size={16} /></button>

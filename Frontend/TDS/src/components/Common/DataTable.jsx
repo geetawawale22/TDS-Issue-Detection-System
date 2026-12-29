@@ -1,4 +1,4 @@
-import { Fragment, useState, useMemo } from 'react'
+import { Fragment, memo, useState, useMemo } from 'react'
 import { ChevronUp, ChevronDown } from 'lucide-react'
 import usePager from '@/hooks/usePager'
 import Pagination, { PageButtons } from './Pagination'
@@ -25,6 +25,19 @@ function signatureOf(rows) {
   }
   return `${rows.length}|${sig(rows[0])}|${sig(rows[rows.length - 1])}`
 }
+
+// A row of a `rowStep` table: drawn once, not again when something else on the page changes.
+const PlainRow = memo(function PlainRow({ row, columns }) {
+  return (
+    <tr>
+      {columns.map((col) => (
+        <td key={col.key || col.header} className={col.cellClassName}>
+          {col.render ? col.render(row) : row[col.key]}
+        </td>
+      ))}
+    </tr>
+  )
+})
 
 export default function DataTable({
   columns,
@@ -57,6 +70,10 @@ export default function DataTable({
   // and only columns with `sortable` can be sorted; without it the rows on
   // the page are sorted here.
   server = null,
+  // Rows drawn at first; more are added while scrolling down. For wide tables
+  // with thousands of rows a page, which take seconds to draw at once. Plain
+  // rows only (no onRowClick, expanded row or rowClassName); keep `columns` constant.
+  rowStep = null,
   // Optional text in place of the pager's "Showing x–y of z".
   pagerSummary,
 }) {
@@ -98,6 +115,16 @@ export default function DataTable({
 
   const pageData = server ? sorted : sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 
+  // New rows start again from the first `rowStep`.
+  const [drawn, setDrawn] = useState({ rows: null, count: 0 })
+  const drawnCount = !rowStep ? pageData.length : drawn.rows === pageData ? drawn.count : rowStep
+  const drawnRows = drawnCount < pageData.length ? pageData.slice(0, drawnCount) : pageData
+
+  function drawMoreNearEnd(e) {
+    const { scrollHeight, scrollTop, clientHeight } = e.currentTarget
+    if (scrollHeight - scrollTop - clientHeight < 1500) setDrawn({ rows: pageData, count: drawnCount + rowStep })
+  }
+
   // Columns sharing a `group` get one merged header cell above them (e.g.
   // "TDS Applicable" over Section / Rate / Amount). Off unless a column sets it.
   const groupSpans = useMemo(() => {
@@ -106,7 +133,7 @@ export default function DataTable({
     for (const col of columns) {
       const last = spans[spans.length - 1]
       if (last && col.group && last.group === col.group) last.size += 1
-      else spans.push({ group: col.group || null, size: 1 })
+      else spans.push({ group: col.group || null, size: 1, className: col.groupClassName })
     }
     return spans
   }, [columns])
@@ -123,7 +150,7 @@ export default function DataTable({
 
   return (
     <div className="data-table-flex">
-      <div className="data-table-wrapper">
+      <div className="data-table-wrapper" onScroll={drawnCount < pageData.length ? drawMoreNearEnd : undefined}>
         <table className="data-table">
           <thead>
             {renderPreHeaderCell && (
@@ -138,7 +165,7 @@ export default function DataTable({
             {groupSpans && (
               <tr className="data-table-group-row">
                 {groupSpans.map((span, i) => (
-                  <th key={`group-${i}`} colSpan={span.size} className={span.group ? 'data-table-group-cell' : undefined}>
+                  <th key={`group-${i}`} colSpan={span.size} className={span.group ? `data-table-group-cell ${span.className || ''}`.trim() : undefined}>
                     {span.group || ''}
                   </th>
                 ))}
@@ -172,8 +199,9 @@ export default function DataTable({
                 </td>
               </tr>
             ) : (
-              pageData.map((row, i) => {
+              drawnRows.map((row, i) => {
                 const rowKey = row.id ?? i
+                if (rowStep) return <PlainRow key={rowKey} row={row} columns={columns} />
                 const isExpanded = renderExpandedRow && expandedRowKey === rowKey
                 return (
                   <Fragment key={rowKey}>

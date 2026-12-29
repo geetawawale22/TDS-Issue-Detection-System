@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from db.models import LedgerLine, LedgerTotal, LedgerVendorTotal, ReportLine
 from services.ledger_totals import month_number, split_period
+from services.report_category import add_report_details
 from services.report_lines import CATEGORIES, current_row, saved_issues_of
 
 _CHUNK = 500
@@ -315,6 +316,7 @@ def build_rows(db: Session, line_ids: list[int]) -> list[dict[str, Any]]:
         if row is None or not row.report:
             continue
         item = current_row(json.loads(row.report), issues.get(keys[line_id], []), row.counted)
+        add_report_details(item)
         item["id"] = line_id
         items.append(item)
     return items

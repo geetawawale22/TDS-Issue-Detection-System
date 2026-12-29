@@ -16,6 +16,7 @@ from core.dependencies import get_current_user, get_user_company_codes
 from db.database import get_db
 from db.models import LDCCertificateMaster, LedgerLine, RuleRun, TrackedIssue, User
 from services import run_summary
+from services.line_issues import raised_as
 from services.issue_tracker import manual_resolve, tracked_issue_to_dict
 from services.ledger_store import NO_SECTION, financial_year_range, refresh_document_state
 from services.ledger_totals import month_range
@@ -41,7 +42,7 @@ def _search_condition(text: str):
     return or_(
         TrackedIssue.doc_no.ilike(like), TrackedIssue.vendor_name.ilike(like),
         TrackedIssue.vendor_code.ilike(like), TrackedIssue.vendor_pan.ilike(like),
-        TrackedIssue.section.ilike(like), TrackedIssue.category.ilike(like),
+        TrackedIssue.section.ilike(like), TrackedIssue.category.ilike(like), TrackedIssue.other_categories.ilike(like),
     )
 
 
@@ -92,7 +93,7 @@ class _BarFilters:
         if self.severity:
             query = query.filter(TrackedIssue.severity.in_(self.severity))
         if self.issue_type:
-            query = query.filter(or_(TrackedIssue.category.in_(self.issue_type), TrackedIssue.issue_type.in_(self.issue_type)))
+            query = query.filter(raised_as(self.issue_type))
         if self.date_from:
             query = query.filter(TrackedIssue.posting_date >= self.date_from)
         if self.date_to:
@@ -442,7 +443,7 @@ def dashboard(
     if section.strip():
         conditions.append(TrackedIssue.section == section.strip())
     if issue_type.strip():
-        conditions.append(or_(TrackedIssue.category == issue_type.strip(), TrackedIssue.issue_type == issue_type.strip()))
+        conditions.append(raised_as([issue_type.strip()]))
     if tds:
         conditions.append(_tds_deducted() if tds == "deducted" else ~_tds_deducted())
     if search.strip():

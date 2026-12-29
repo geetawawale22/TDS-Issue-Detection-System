@@ -7,6 +7,7 @@
  * today for an open issue, to the resolution date for a resolved one.
  */
 import { formatCurrency, formatDate } from '@/utils/utils'
+import { getIssueTypeText } from '@/data/issueTypes'
 import { reportCategoryLabel } from '@/utils/reportBuilders'
 
 export const ISSUE_STATUS_TABS = [
@@ -108,7 +109,7 @@ export const ISSUE_STATUS_COLUMNS = [
   { id: 'postingDate', label: 'Posting Date', value: (r) => (r.postingDate ? formatDate(r.postingDate) : ''), sortValue: (r) => r.postingDate || '' },
   { id: 'section', label: 'Section', value: (r) => r.section || '' },
   { id: 'reportCategory', label: 'Issue Category', value: (r) => (r.reportCategory ? reportCategoryLabel(r.reportCategory) : '') },
-  { id: 'issue', label: 'Issue', value: (r) => r.category || '', wide: true },
+  { id: 'issue', label: 'Issue', value: (r) => getIssueTypeText(r), wide: true },
   { id: 'severity', label: 'Severity', value: (r) => (r.severity ? r.severity[0].toUpperCase() + r.severity.slice(1) : '') },
   { id: 'baseAmount', label: 'Base Amount', value: (r) => money(magnitude(r.baseAmount)), excelValue: (r) => magnitude(r.baseAmount), numeric: true },
   { id: 'tdsAmount', label: 'TDS Deducted', value: (r) => money(magnitude(r.tdsAmount)), excelValue: (r) => magnitude(r.tdsAmount), numeric: true },
@@ -124,10 +125,6 @@ export const ISSUE_STATUS_COLUMNS = [
   { id: 'resolvedOn', label: 'Resolved On', value: (r) => (r.resolvedAt ? formatDate(r.resolvedAt) : ''), sortValue: (r) => r.resolvedAt || '' },
   { id: 'remark', label: 'Remark', value: (r) => r.resolutionNote || r.description || '', wide: true },
 ]
-
-function withSerial(rows) {
-  return rows.map((row, i) => ({ ...row, serial: i + 1 }))
-}
 
 function addTo(totals, row) {
   const impact = Math.abs(Number(row.taxImpact) || 0)
@@ -145,41 +142,6 @@ function addTo(totals, row) {
 
 function emptyTotals(extra = {}) {
   return { ...extra, count: 0, open: 0, partial: 0, resolved: 0, taxImpact: 0, pendingImpact: 0, oldestOpen: null }
-}
-
-/**
- * { tabs: [{ id, label, sheet, rows }], ageRows, vendorRows, categoryRows, totals }
- * `rows` from prepareIssueStatusRows.
- */
-export function buildIssueStatusReport(rows) {
-  const ordered = [...rows].sort((a, b) => (
-    String(a.postingDate || '').localeCompare(String(b.postingDate || ''))
-    || String(a.docNo || '').localeCompare(String(b.docNo || ''))
-  ))
-  const tabs = ISSUE_STATUS_TABS.map((tab) => ({
-    ...tab,
-    rows: withSerial(tab.id === 'all' ? ordered : ordered.filter((row) => row.statusGroup === tab.id)),
-  }))
-
-  // Status × age: pending (open + partly corrected) by how long they have been open.
-  const ageRows = AGE_BUCKETS.map((bucket) => emptyTotals({ label: bucket.label, id: bucket.id }))
-  const byVendor = new Map()
-  const byCategory = new Map()
-  const totals = emptyTotals({ label: 'Total' })
-  for (const row of ordered) {
-    addTo(totals, row)
-    const bucket = ageRows.find((b) => b.id === row.ageBucket)
-    if (bucket) addTo(bucket, row)
-    const vendorKey = row.vendorId || row.vendor || '—'
-    if (!byVendor.has(vendorKey)) byVendor.set(vendorKey, emptyTotals({ vendorCode: row.vendorId || '', vendor: row.vendor || '', pan: row.vendorPan || '' }))
-    addTo(byVendor.get(vendorKey), row)
-    const categoryKey = row.reportCategory ? reportCategoryLabel(row.reportCategory) : 'Other / Needs Review'
-    if (!byCategory.has(categoryKey)) byCategory.set(categoryKey, emptyTotals({ label: categoryKey }))
-    addTo(byCategory.get(categoryKey), row)
-  }
-  const vendorRows = [...byVendor.values()].sort((a, b) => (b.open + b.partial) - (a.open + a.partial) || b.pendingImpact - a.pendingImpact)
-  const categoryRows = [...byCategory.values()].sort((a, b) => b.count - a.count)
-  return { tabs, ageRows: [...ageRows, totals], vendorRows, categoryRows: [...categoryRows, totals], totals }
 }
 
 /** Tabs with their counts from GET /reports/issue-status/summary. */
@@ -215,12 +177,46 @@ export const VENDOR_SUMMARY_COLUMNS = [
   { label: 'Oldest Pending (days)', value: (r) => (r.oldestOpen == null ? '' : r.oldestOpen) },
 ]
 
-/** Workbook: three summaries, then All / Open / Partly Corrected / Resolved. */
-export function issueStatusSheets(report) {
-  return [
-    { name: 'Summary by Age', columns: AGE_SUMMARY_COLUMNS, rows: report.ageRows },
-    { name: 'Summary by Category', columns: CATEGORY_SUMMARY_COLUMNS, rows: report.categoryRows },
-    { name: 'Summary by Vendor', columns: VENDOR_SUMMARY_COLUMNS, rows: report.vendorRows },
-    ...report.tabs.map((tab) => ({ name: tab.sheet, columns: ISSUE_STATUS_COLUMNS, rows: tab.rows })),
-  ]
+/**
+ * The workbook, filled as rows arrive (from prepareIssueStatusRows, in posting
+ * date order): three summaries, then All / Open / Partly Corrected / Resolved.
+ * `book` from createWorkbook().
+ */
+export function issueStatusWorkbook(book) {
+  const ageSheet = book.sheet('Summary by Age', AGE_SUMMARY_COLUMNS)
+  const categorySheet = book.sheet('Summary by Category', CATEGORY_SUMMARY_COLUMNS)
+  const vendorSheet = book.sheet('Summary by Vendor', VENDOR_SUMMARY_COLUMNS)
+  const tabs = ISSUE_STATUS_TABS.map((tab) => ({ id: tab.id, sheet: book.sheet(tab.sheet, ISSUE_STATUS_COLUMNS), count: 0 }))
+
+  // Status × age: pending (open + partly corrected) by how long they have been open.
+  const ageRows = AGE_BUCKETS.map((bucket) => emptyTotals({ label: bucket.label, id: bucket.id }))
+  const byVendor = new Map()
+  const byCategory = new Map()
+  const totals = emptyTotals({ label: 'Total' })
+  return {
+    add(rows) {
+      for (const tab of tabs) {
+        const tabRows = tab.id === 'all' ? rows : rows.filter((row) => row.statusGroup === tab.id)
+        const before = tab.count
+        tab.sheet.add(tabRows.map((row, i) => ({ ...row, serial: before + i + 1 })))
+        tab.count += tabRows.length
+      }
+      for (const row of rows) {
+        addTo(totals, row)
+        const bucket = ageRows.find((b) => b.id === row.ageBucket)
+        if (bucket) addTo(bucket, row)
+        const vendorKey = row.vendorId || row.vendor || '—'
+        if (!byVendor.has(vendorKey)) byVendor.set(vendorKey, emptyTotals({ vendorCode: row.vendorId || '', vendor: row.vendor || '', pan: row.vendorPan || '' }))
+        addTo(byVendor.get(vendorKey), row)
+        const categoryKey = row.reportCategory ? reportCategoryLabel(row.reportCategory) : 'Other / Needs Review'
+        if (!byCategory.has(categoryKey)) byCategory.set(categoryKey, emptyTotals({ label: categoryKey }))
+        addTo(byCategory.get(categoryKey), row)
+      }
+    },
+    finish() {
+      ageSheet.add([...ageRows, totals])
+      categorySheet.add([...[...byCategory.values()].sort((a, b) => b.count - a.count), totals])
+      vendorSheet.add([...byVendor.values()].sort((a, b) => (b.open + b.partial) - (a.open + a.partial) || b.pendingImpact - a.pendingImpact))
+    },
+  }
 }

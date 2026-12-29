@@ -25,7 +25,7 @@ import {
   selectActiveIssues, selectActiveVendors, selectActiveSections, selectActiveValidationRows,
   issueDateKey,
 } from '@/redux/slices/issuesSlice'
-import { issueTypeFilterOptionsFor, getDisplayIssueType, MULTI_CATEGORY_DELIMITER, RULE_SCENARIOS } from '@/data/issueTypes'
+import { issueTypeFilterOptionsFor, getDisplayIssueType, getIssueTypeText, MULTI_CATEGORY_DELIMITER, RULE_SCENARIOS } from '@/data/issueTypes'
 import { filterIncludes, filterMatchesAny, selectedValues } from '@/utils/multiFilter'
 import { formatCurrency, formatDate, formatStatusLabel } from '@/utils/utils'
 import { sectionMatches } from '@/utils/sectionAliases'
@@ -247,6 +247,11 @@ function uniqueIssueTypes(rowIssues) {
   rowIssues.forEach((issue) => {
     const label = getDisplayIssueType(issue)
     if (!byLabel.has(label)) byLabel.set(label, { id: issue.id, label, severity: issue.severity })
+    // Further issue types combined into the line's one issue.
+    for (const category of issue.otherCategories || []) {
+      const other = getDisplayIssueType({ category })
+      if (!byLabel.has(other)) byLabel.set(other, { id: `${issue.id}-${other}`, label: other, severity: issue.severity })
+    }
   })
   return [...byLabel.values()]
 }
@@ -298,7 +303,7 @@ function serverTableRow(row, view, rowNumber) {
     newSection: row.newSection ?? matchingIssue?.newSection,
     issueId: matchingIssue?.id,
     severity: matchingIssue?.severity,
-    issueTypeLabel: matchingIssue ? getDisplayIssueType(matchingIssue) : null,
+    issueTypeLabel: matchingIssue ? getIssueTypeText(matchingIssue) : null,
     ...(BUCKET_VIEWS[view] && row.status === 'issue' && rowIssues.length ? { issueTypes: uniqueIssueTypes(rowIssues) } : {}),
   }
 }
@@ -345,7 +350,7 @@ export function issueMatchesFilters(issue, filters) {
   if (!filterIncludes(statusFilter, issue.status)) return false
   const allowedTypes = allowedIssueTypes(issueTypeFilter)
   if (allowedTypes) {
-    const rowTypes = [getDisplayIssueType(issue), issue.category, issue.issueTypeLabel, issue.issueType].filter(Boolean)
+    const rowTypes = [getDisplayIssueType(issue), issue.category, issue.issueTypeLabel, issue.issueType, ...(issue.otherCategories || [])].filter(Boolean)
     if (!rowTypes.some((type) => allowedTypes.includes(type))) return false
   }
   return true
@@ -1041,7 +1046,7 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
     { key: 'tdsAmount',    header: 'TDS (₹)',  cellClassName: 'data-table-amount', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.tdsAmount)}</span> },
     { key: 'category', header: 'Issue Type', render: (r) => {
       const Icon = SEVERITY_ICON[r.severity] ?? AlertTriangle
-      const displayType = getDisplayIssueType(r)
+      const displayType = getIssueTypeText(r)
       return (
         <div className={`issue-type-cell issue-type-cell--${r.severity}`} title={displayType}>
           <Icon size={13} />
@@ -1198,7 +1203,7 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
           newSection: row.newSection ?? matchingIssue?.newSection,
           issueId: matchingIssue?.id,
           severity: matchingIssue?.severity,
-          issueTypeLabel: matchingIssue ? getDisplayIssueType(matchingIssue) : null,
+          issueTypeLabel: matchingIssue ? getIssueTypeText(matchingIssue) : null,
           ...(rowIssues.length ? {
             issueTypes: uniqueIssueTypes(rowIssues),
           } : {}),

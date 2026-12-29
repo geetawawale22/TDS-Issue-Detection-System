@@ -14,6 +14,15 @@ export default function PageLoader({ label = 'Loading…', fullScreen = false })
   )
 }
 
+// Spinner in the middle of the screen, above dialogs, whatever is scrolled.
+export function ScreenLoader({ label }) {
+  return (
+    <div className="screen-loader">
+      <PageLoader label={label} />
+    </div>
+  )
+}
+
 // Overlay shown over the page area while any API request is in flight, or
 // while an SAP upload is being sent and analysed (uploads are excluded from
 // the request counter, so their state comes from the issues slice).

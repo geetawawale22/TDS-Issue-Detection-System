@@ -2,7 +2,7 @@
 
 Mahindra's scenario workbook ("TDS Devlopement IT") sorts transactions into
 eight sheets: TDS Properly Deducted, TDS not Applicable, Short TDS Deducted,
-Excess TDS Deducted, TDS Deducted as per LDC, TDS Not Deducted, 100% TDS on
+Excess TDS Deducted, TDS Not Deducted as per LDC, TDS Not Deducted, 100% TDS on
 Advance and Partial TDS on Advance. ``report_fields`` puts each validation row
 in exactly one of them, or in "other" when the rules could not decide (missing
 data, section missing). It also adds the columns that workbook shows: the TDS
@@ -15,9 +15,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from ingestion.sap_translator import PAN_REGEX
+from services.line_issues import issue_label
 from rules.tds_rule_engine import (
+    SECTIONS,
     TDSIssue,
     _is_advance_clearing_adjustment,
+    _section_key,
     ldc_decides_transaction,
     link_advances_to_invoices,
     rent_nature,
@@ -53,6 +57,88 @@ def _amount(value: Any) -> float:
 
 def _doc(value: Any) -> str:
     return str(value or "").strip()
+
+
+def correct_ldc_category(status: str | None, deducted: float) -> str:
+    """Category of a row an LDC certificate decides and that has no issue.
+
+    The LDC sheet holds only TDS Not Deducted as per LDC. A correct row is
+    counted as on the Issues page: Properly Deducted when it carries TDS,
+    else Not Applicable.
+    """
+    if status == "insufficient":
+        return OTHER
+    return PROPERLY_DEDUCTED if deducted > 0 and status != "skipped" else NOT_APPLICABLE
+
+
+def refile_correct_ldc_row(row: dict[str, Any]) -> None:
+    """Same, for a report row saved while correct LDC rows were still on the LDC sheet."""
+    if row.get("reportCategory") != LDC or row.get("status") in ("issue", "corrected"):
+        return
+    deducted = _amount(row.get("tdsAmount"))
+    row["reportCategory"] = correct_ldc_category(row.get("status"), deducted)
+    if row["reportCategory"] == NOT_APPLICABLE and deducted <= 0:
+        row["applicableSection"] = row["applicableRate"] = row["applicableAmount"] = None
+
+
+def active_ldc_certificate(row: dict[str, Any]) -> str | None:
+    """The row's LDC certificate, only if it was valid on the posting date.
+
+    The analysis also keeps the nearest certificate outside its validity (to
+    explain why it did not apply); that one was not active, so it is left out.
+    """
+    posted, start, end = (str(row.get(key) or "")[:10] for key in ("postingDate", "ldcValidFrom", "ldcValidTo"))
+    if not row.get("ldcCertificate") or not posted or (start and posted < start) or (end and posted > end):
+        return None
+    return row["ldcCertificate"]
+
+
+# PAN 4th letters the business rule names for the higher contractor rate; P
+# (individual) and H (HUF) get the lower one.
+_FIRM_PAN_LETTERS = "CFTA"
+_INDIVIDUAL_PAN_LETTERS = "PH"
+
+
+def pan_rate_remark(row: dict[str, Any]) -> str:
+    """Why the rate is 1% or 2%: the PAN's 4th letter (sections whose rate depends on it, i.e. 194C).
+
+    "" when it does not decide the rate: another section, no valid PAN, no TDS
+    applicable, or a correction entry.
+    """
+    pan = str(row.get("vendorPan") or "").strip().upper()
+    if not PAN_REGEX.match(pan) or row.get("rowKind") == "correction" or row.get("applicableRate") is None:
+        return ""
+    rates = (SECTIONS.get(_section_key(row.get("applicableSection")) or "") or {}).get("rate") or {}
+    if "individual_huf" not in rates or "others" not in rates:
+        return ""
+    low, high = float(rates["individual_huf"]), float(rates["others"])
+    letter = pan[3]
+    rate = low if letter in _INDIVIDUAL_PAN_LETTERS else high
+
+    wrong = ""
+    if row.get("status") == "issue" and active_ldc_certificate(row) is None:
+        deducted_rate = row.get("deductedRate")
+        if _amount(row.get("tdsAmount")) <= 0:
+            wrong = "no TDS is deducted"
+        elif deducted_rate is not None and abs(float(deducted_rate) - rate) > 0.05:
+            only = "only " if float(deducted_rate) < rate else ""
+            wrong = f"TDS is deducted at {only}{float(deducted_rate):g}% instead of {rate:g}%"
+    if not wrong:
+        return f"4th letter of PAN is {letter}, so the normal TDS rate is {rate:g}%."
+    rule = (
+        f"If 4th letter of PAN is C, F, T or A then {high:g}% TDS is to be deducted; if P or H then {low:g}%. "
+        if letter in _FIRM_PAN_LETTERS + _INDIVIDUAL_PAN_LETTERS else ""
+    )
+    due = "" if "instead of" in wrong else f", so {rate:g}% TDS is due"
+    return f"{rule}In the given case, 4th letter is {letter}{due}, but {wrong}."
+
+
+def add_report_details(row: dict[str, Any]) -> None:
+    """Columns worked out when the report is read, so lines saved earlier have them too."""
+    row["activeLdcCertificate"] = active_ldc_certificate(row)
+    pan_remark = pan_rate_remark(row)
+    if pan_remark:
+        row["remark"] = f"{pan_remark} {row.get('remark') or ''}".strip()
 
 
 def build_advance_roles(transactions) -> dict[int, tuple[str, str]]:
@@ -204,7 +290,7 @@ def report_fields(
             else f"Part of the TDS was deducted on advance {linked_doc}; the rest on this invoice."
         )
     elif in_ldc_chain or ldc_decides_transaction(txn) or (info_issue and "ldc" in info_issue.category.lower()):
-        category = LDC
+        category = correct_ldc_category(status, deducted)
         remark = (info_issue.message if info_issue else "") or tds_note or row.get("reason") or ""
     elif deducted <= 0 and tds_note.startswith(_PAYMENT_AGAINST_INVOICE_NOTE):
         # A plain payment against an invoice: TDS belongs to the invoice, so
@@ -271,7 +357,7 @@ def report_fields(
         "txnDescription": txn.description,
         "glAccount": txn.gl_account or None,
         "glDescription": txn.gl_description,
-        "issueCategory": issue["category"] if issue is not None else (info_issue.category if info_issue else None),
+        "issueCategory": issue_label(issue) if issue is not None else (info_issue.category if info_issue else None),
     }
 
 

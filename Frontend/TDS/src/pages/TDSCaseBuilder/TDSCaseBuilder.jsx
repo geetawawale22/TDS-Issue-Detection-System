@@ -24,7 +24,7 @@ import {
 import { formatCurrency, formatDate } from '@/utils/utils'
 import { NO_SECTION, hasSection } from '@/utils/sectionAliases'
 import { selectedValues } from '@/utils/multiFilter'
-import { getDisplayIssueType, issueTypeFilterOptionsFor, issueTypeFilterValuesFor } from '@/data/issueTypes'
+import { getIssueTypeText, issueTypeFilterOptionsFor, issueTypeFilterValuesFor } from '@/data/issueTypes'
 import { downloadCsv, ISSUE_CSV_COLUMNS } from '@/utils/csvExport'
 import '@/components/Common/Common.css'
 import './TDSCaseBuilder.css'
@@ -729,7 +729,7 @@ export default function TDSCaseBuilder() {
     { key: 'localAmount', header: 'Local Amount', cellClassName: 'data-table-amount', render: (issue) => <span className="font-mono">{formatCurrency(issue.localAmount ?? issue.documentAmount)}</span> },
     { key: 'baseAmount', header: 'Base Amount', cellClassName: 'data-table-amount', render: (issue) => <span className="font-mono">{formatCurrency(issue.baseAmount)}</span> },
     { key: 'tdsAmount', header: 'TDS', cellClassName: 'data-table-amount', render: (issue) => <span className="font-mono">{formatCurrency(issue.tdsAmount)}</span> },
-    { key: 'category', header: 'Issue Type', sortValue: (issue) => getDisplayIssueType(issue), render: (issue) => getDisplayIssueType(issue) },
+    { key: 'category', header: 'Issue Type', sortValue: (issue) => getIssueTypeText(issue), render: (issue) => getIssueTypeText(issue) },
     { key: 'severity', header: 'Severity', render: (issue) => <StatusBadge label={issue.severity} tone={severityToTone(issue.severity)} /> },
     { key: 'description', header: 'Details', render: (issue) => <span className="case-tds-note case-gl-modal-note" title={issue.description || ''}>{issue.description || '—'}</span> },
   ]
@@ -836,7 +836,7 @@ export default function TDSCaseBuilder() {
               key={issue.id}
               type="button"
               className="case-ledger-preview-btn"
-              title={`Preview issue: ${getDisplayIssueType(issue)}`}
+              title={`Preview issue: ${getIssueTypeText(issue)}`}
               onClick={(e) => { e.stopPropagation(); setPreviewIssue(issue) }}
             >
               <Eye size={12} />Preview{list.length > 1 ? ` ${issueIndex + 1}` : ''}

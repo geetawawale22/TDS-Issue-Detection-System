@@ -1,6 +1,6 @@
 import { X, CheckCheck, CircleSlash, FileText, Lightbulb, ClipboardList } from 'lucide-react'
 import StatusBadge, { severityToTone, issueStatusToTone } from './StatusBadge'
-import { getDisplayIssueType, getRecommendedAction } from '@/data/issueTypes'
+import { getIssueTypeText, getRecommendedAction } from '@/data/issueTypes'
 import { formatCurrency, formatDate, formatStatusLabel } from '@/utils/utils'
 import {
   CORRECTION_METHOD_LABELS, CORRECTION_ROLE_LABELS, RECONCILE_TOLERANCE, correctionStatusLabel, correctionStatusTone,
@@ -64,7 +64,7 @@ export default function IssueDrawer({ issue, open, onClose, correctionGroups = [
                 <div className="issue-drawer-fields-card">
                   {(() => {
                     const generalFields = [
-                      { label: 'Issue Type',     value: getDisplayIssueType(issue),          mono: false },
+                      { label: 'Issue Type',     value: getIssueTypeText(issue),          mono: false },
                       { label: 'Doc No.',        value: issue.docNo,                         mono: true },
                       { label: 'Doc Type',       value: issue.docType || '—',                mono: true },
                       { label: 'Vendor ID',     value: issue.vendorId,                      mono: true },

@@ -238,14 +238,15 @@ export const HELP_SECTIONS = [
           apply to every report; <em>Reset</em> goes back to the company chosen in the top bar.
         </p>
         <ul>
-          <li><strong>TDS Category Report</strong>: every saved transaction by category: properly deducted, not applicable, short, excess, as per LDC, not deducted, and TDS on advances.</li>
+          <li><strong>TDS Category Report</strong>: every saved transaction by category: properly deducted, not applicable, short, excess, not deducted as per LDC, not deducted, and TDS on advances.</li>
           <li><strong>Open Issues &amp; Correction Status</strong>: every issue (open, partly corrected or resolved) with its age, how it was resolved and the tax still pending.</li>
           <li><strong>Vendor-wise Month-on-Month</strong>: issue count and tax impact per vendor, by month.</li>
           <li><strong>PAN-Level Report</strong>: issues grouped by PAN, which shows one vendor working under several vendor codes.</li>
         </ul>
         <p>
-          <em>View</em> opens a report on screen. <em>CSV</em>, <em>Excel</em> and <em>PDF</em> download it; you choose the
+          <em>View</em> opens a report on screen. <em>Excel</em> downloads it (up to 5 lakh rows); you choose the
           period first. The first two reports download as Excel with one sheet per category or status.
+          Inside <em>View</em> of these two you can also download just the open tab.
         </p>
       </>
     ),

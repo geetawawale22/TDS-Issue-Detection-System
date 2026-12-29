@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import reportsService, { reportParams } from '@/services/reportsService'
 import usePager from '@/hooks/usePager'
-import { createCsv, downloadWorkbook } from '@/utils/csvExport'
-import {
-  CATEGORY_REPORT_COLUMNS, REPORT_CATEGORIES, buildCategoryReport, categoryReportSheets,
-} from '@/utils/reportBuilders'
-import {
-  ISSUE_STATUS_COLUMNS, buildIssueStatusReport, issueStatusSheets, prepareIssueStatusRows,
-} from '@/utils/issueStatusReport'
+import { saveBlob } from '@/utils/csvExport'
+import { createWorkbook } from '@/utils/xlsxWriter'
+import { CATEGORY_REPORT_COLUMNS, REPORT_CATEGORIES, categoryWorkbook } from '@/utils/reportBuilders'
+import { ISSUE_STATUS_COLUMNS, issueStatusWorkbook, prepareIssueStatusRows } from '@/utils/issueStatusReport'
 
 /** A value that follows `value` once it has stopped changing for `delay` ms (search boxes). */
 export function useDebounced(value, delay = 400) {
@@ -74,6 +71,16 @@ export function useReportRows(kind, params, view, defaultPageSize) {
       })
     return () => { cancelled = true }
   }, [kind, viewKey, page, pageSize, sortKey, sortDir])
+
+  // The kept page can be past the end (the view has fewer rows now): the
+  // server then sends no rows, so go to the last page there is.
+  const settled = !state.loading && !state.error && state.viewKey === viewKey
+  const lastPage = Math.max(1, Math.ceil((state.totals.total || 0) / pageSize))
+  const { setPage } = pager
+  useEffect(() => {
+    if (settled && state.items.length === 0 && page > lastPage) setPage(lastPage)
+  }, [settled, state.items.length, page, lastPage]) // eslint-disable-line react-hooks/exhaustive-deps
+
   return {
     ...state,
     server: {
@@ -93,16 +100,16 @@ export function useReportRows(kind, params, view, defaultPageSize) {
 const REPORTS = {
   category: {
     columns: CATEGORY_REPORT_COLUMNS,
-    // "All" is every category, one after the other.
-    tabsOf: (tab) => (tab === 'all' ? REPORT_CATEGORIES.map((c) => c.id) : [tab]),
+    // Every row: the categories, one after the other.
+    allTabs: REPORT_CATEGORIES.map((c) => c.id),
     prepare: (rows) => rows,
-    sheets: (rows) => categoryReportSheets(buildCategoryReport(rows)),
+    workbook: categoryWorkbook,
   },
   'issue-status': {
     columns: ISSUE_STATUS_COLUMNS,
-    tabsOf: (tab) => [tab],
+    allTabs: ['all'],
     prepare: (rows) => prepareIssueStatusRows(rows),
-    sheets: (rows) => issueStatusSheets(buildIssueStatusReport(rows)),
+    workbook: issueStatusWorkbook,
   },
 }
 
@@ -116,26 +123,36 @@ export function exportSource(kind, scope, total, view = {}) {
   }
 }
 
-/** Download a saved report for one period: CSV of a view, or the Excel workbook with every sheet. */
-export async function exportReport({ kind, scope, period, format, filename, view = {}, onProgress }) {
+/** One tab as a workbook with a single sheet. */
+function tabWorkbook(book, sheetName, columns) {
+  const sheet = book.sheet(sheetName, columns)
+  let count = 0
+  return {
+    add(rows) {
+      const before = count
+      sheet.add(rows.map((row, i) => ({ ...row, serial: before + i + 1 })))
+      count += rows.length
+    },
+    finish() {},
+  }
+}
+
+/**
+ * Download a saved report for one period as Excel: every sheet, or with
+ * `tab` ({ view, sheetName }) only that tab with its filters. Rows go into the
+ * file as each page arrives, so lakhs of rows do not fill the browser's memory.
+ */
+export async function exportReport({ kind, scope, period, filename, tab, onProgress }) {
   const report = REPORTS[kind]
   const params = reportParams({ ...scope, period })
+  const book = createWorkbook()
+  const sheets = tab ? tabWorkbook(book, tab.sheetName, report.columns) : report.workbook(book)
   let done = 0
-  if (format === 'csv') {
-    const csv = createCsv(report.columns)
-    await reportsService.eachPage(kind, params, view, report.tabsOf(view.tab || 'all'), (items) => {
-      csv.add(report.prepare(items).map((row, i) => ({ ...row, serial: done + i + 1 })))
-      done += items.length
-      onProgress(done)
-    })
-    csv.download(filename)
-    return
-  }
-  const rows = []
-  await reportsService.eachPage(kind, params, {}, report.tabsOf('all'), (items) => {
-    for (const row of items) rows.push(row)
+  await reportsService.eachPage(kind, params, tab?.view ?? {}, tab ? [tab.view.tab] : report.allTabs, (items) => {
+    sheets.add(report.prepare(items))
     done += items.length
     onProgress(done)
   })
-  downloadWorkbook(filename, report.sheets(report.prepare(rows)))
+  sheets.finish()
+  saveBlob(filename, book.finish())
 }

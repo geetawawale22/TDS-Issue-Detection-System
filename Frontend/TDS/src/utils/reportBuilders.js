@@ -81,7 +81,7 @@ export const REPORT_CATEGORIES = [
   { id: 'not_applicable', label: 'TDS Not Applicable', sheet: 'TDS not Applicable' },
   { id: 'short', label: 'Short TDS Deducted', sheet: 'Short TDS Deducted' },
   { id: 'excess', label: 'Excess TDS Deducted', sheet: 'Excess TDS Deducted' },
-  { id: 'ldc', label: 'TDS Deducted as per LDC', sheet: 'TDS Deducted as per LDC' },
+  { id: 'ldc', label: 'TDS Not Deducted as per LDC', sheet: 'TDS Not Deducted as per LDC' },
   { id: 'not_deducted', label: 'TDS Not Deducted', sheet: 'TDS Not Deducted' },
   { id: 'advance_full', label: '100% TDS on Advance', sheet: '100% TDS on Adv' },
   { id: 'advance_partial', label: 'Partial TDS on Advance', sheet: 'Partial TDS on Adv' },
@@ -168,9 +168,10 @@ function deductedRate(row) {
 
 // Same columns, in the same order, as the business workbook ("TDS Devlopement
 // IT"), except Person and PO Number, which Mahindra's SAP data does not carry;
-// Line Item, Status, Linked Doc and Issue Type are added after Remark.
-// Used for the on-screen table, CSV and every Excel sheet. `numeric` columns
+// Line Item, Tax Code, LDC Certificate, Status, Linked Doc and Issue Type are added.
+// Used for the on-screen table and every Excel sheet. `numeric` columns
 // sort and align as numbers; `wide` columns wrap.
+// `tone` colours a group's columns, on screen (Common.css) and in Excel (utils/xlsxWriter.js).
 export const CATEGORY_REPORT_COLUMNS = [
   { id: 'serial', label: 'S.No.', value: (r) => r.serial, numeric: true },
   { id: 'category', label: 'Category', value: (r) => rowCategoryLabel(r) },
@@ -179,7 +180,6 @@ export const CATEGORY_REPORT_COLUMNS = [
   { id: 'vendorName', label: 'Vendor Name', value: (r) => blank(r.vendor), wide: true },
   { id: 'pan', label: 'PAN', value: (r) => blank(r.vendorPan) },
   { id: 'billDate', label: 'Bill Date', value: (r) => (r.documentDate ? formatDate(r.documentDate) : ''), sortValue: (r) => r.documentDate || '' },
-  { id: 'billNo', label: 'Bill No.', value: (r) => blank(r.billNo) },
   { id: 'gl', label: 'GL', value: (r) => blank(r.glAccount) },
   { id: 'glDescription', label: 'GL Description', value: (r) => blank(r.glDescription), wide: true },
   { id: 'description', label: 'Description', value: (r) => blank(r.txnDescription), wide: true },
@@ -189,51 +189,45 @@ export const CATEGORY_REPORT_COLUMNS = [
   { id: 'docType', label: 'Document Type', value: (r) => blank(r.docType) },
   { id: 'docNo', label: 'Document No.', value: (r) => blank(r.docNo) },
   { id: 'lineItem', label: 'Line Item', value: (r) => blank(r.lineItem) },
-  { id: 'applicableSection', group: 'TDS Applicable', label: 'TDS Section', value: (r) => blank(r.applicableSection) },
-  { id: 'applicableRate', group: 'TDS Applicable', label: 'TDS Rate (%)', value: (r) => rateText(r.applicableRate), excelValue: (r) => amountCell(r.applicableRate), numeric: true },
-  { id: 'applicableAmount', group: 'TDS Applicable', label: 'TDS Amount', value: (r) => moneyText(r.applicableAmount), excelValue: (r) => amountCell(r.applicableAmount), numeric: true },
-  { id: 'deductedSection', group: 'TDS Deducted', label: 'TDS Section', value: (r) => blank(r.deductedSection) },
+  { id: 'taxCode', label: 'Tax Code', value: (r) => blank(r.withholdingTaxCode) },
+  // Only a certificate valid on the posting date (activeLdcCertificate, services/report_category.py).
+  { id: 'ldcCertificate', label: 'LDC Certificate', value: (r) => blank(r.activeLdcCertificate) },
+  { id: 'applicableSection', group: 'TDS Applicable', tone: 'slate', label: 'TDS Section', value: (r) => blank(r.applicableSection) },
+  { id: 'applicableRate', group: 'TDS Applicable', tone: 'slate', label: 'TDS Rate (%)', value: (r) => rateText(r.applicableRate), excelValue: (r) => amountCell(r.applicableRate), numeric: true },
+  { id: 'applicableAmount', group: 'TDS Applicable', tone: 'slate', label: 'TDS Amount', value: (r) => moneyText(r.applicableAmount), excelValue: (r) => amountCell(r.applicableAmount), numeric: true },
+  { id: 'deductedSection', group: 'TDS Deducted', tone: 'rose', label: 'TDS Section', value: (r) => blank(r.deductedSection) },
   {
     id: 'deductedRate',
-    group: 'TDS Deducted',
+    group: 'TDS Deducted', tone: 'rose',
     label: 'TDS Rate (%)',
     value: (r) => (deductedAmount(r) > 0 ? rateText(deductedRate(r)) : ''),
     excelValue: (r) => (deductedAmount(r) > 0 ? amountCell(deductedRate(r)) : null),
     numeric: true,
   },
-  { id: 'deductedAmount', group: 'TDS Deducted', label: 'TDS Amount', value: (r) => moneyText(deductedAmount(r)), excelValue: (r) => amountCell(deductedAmount(r)), numeric: true },
+  { id: 'deductedAmount', group: 'TDS Deducted', tone: 'rose', label: 'TDS Amount', value: (r) => moneyText(deductedAmount(r)), excelValue: (r) => amountCell(deductedAmount(r)), numeric: true },
   { id: 'remark', label: 'Remark', value: (r) => blank(r.remark), wide: true },
   { id: 'status', label: 'Status', value: (r) => rowStatusLabel(r) },
   { id: 'linkedDoc', label: 'Linked Doc', value: (r) => linkedDoc(r) },
   { id: 'issueType', label: 'Issue Type', value: (r) => blank(r.issueCategory), wide: true },
 ]
 
-function withSerial(rows) {
-  return rows.map((row, i) => ({ ...row, serial: i + 1 }))
+function emptySummary(label) {
+  return { label, count: 0, issues: 0, resolved: 0, base: 0, applicable: 0, deducted: 0, difference: 0, unverified: 0 }
 }
 
-function summarise(rows) {
-  let applicable = 0
-  let deducted = 0
-  let base = 0
-  let issues = 0
-  let resolved = 0
-  let difference = 0
-  let unverified = 0
-  for (const row of rows) {
-    if (row.status === 'issue') issues += 1
-    if (row.status === 'corrected') resolved += 1
-    if (!countsInTotals(row)) continue
-    const known = row.applicableAmount != null
-    applicable += Number(row.applicableAmount) || 0
-    deducted += deductedAmount(row)
-    base += magnitude(row.baseAmount) || 0
-    // Only rows whose applicable TDS is known (the rules worked out a rate)
-    // count towards the difference; the rest would show as fake excess.
-    if (known) difference += (Number(row.applicableAmount) || 0) - deductedAmount(row)
-    else if (deductedAmount(row) > 0) unverified += 1
-  }
-  return { count: rows.length, issues, resolved, base, applicable, deducted, difference, unverified }
+function addToSummary(totals, row) {
+  totals.count += 1
+  if (row.status === 'issue') totals.issues += 1
+  if (row.status === 'corrected') totals.resolved += 1
+  if (!countsInTotals(row)) return
+  const known = row.applicableAmount != null
+  totals.applicable += Number(row.applicableAmount) || 0
+  totals.deducted += deductedAmount(row)
+  totals.base += magnitude(row.baseAmount) || 0
+  // Only rows whose applicable TDS is known (the rules worked out a rate)
+  // count towards the difference; the rest would show as fake excess.
+  if (known) totals.difference += (Number(row.applicableAmount) || 0) - deductedAmount(row)
+  else if (deductedAmount(row) > 0) totals.unverified += 1
 }
 
 export const CATEGORY_SUMMARY_COLUMNS = [
@@ -248,45 +242,36 @@ export const CATEGORY_SUMMARY_COLUMNS = [
   { label: 'Rate Not Verified', value: (r) => r.unverified },
 ]
 
-/**
- * { hasCategories, tabs: [{ id, label, sheet, rows, summary }], summaryRows }
- * `tabs[0]` is "All". Rows from an upload made before categories existed
- * have no reportCategory; `hasCategories` is then false and the page asks
- * for a fresh upload instead of showing everything as "Other".
- */
-export function buildCategoryReport(validationRows) {
-  const hasCategories = validationRows.some((row) => row.reportCategory)
-  const byCategory = new Map(REPORT_CATEGORIES.map((c) => [c.id, []]))
-  for (const row of validationRows) {
-    const id = byCategory.has(row.reportCategory) ? row.reportCategory : 'other'
-    byCategory.get(id).push(row)
-  }
-  const ordered = REPORT_CATEGORIES.flatMap((c) => byCategory.get(c.id))
-  const tabs = [
-    { id: 'all', label: 'All', sheet: 'All', rows: withSerial(ordered), summary: summarise(ordered) },
-    ...REPORT_CATEGORIES.map((c) => {
-      const rows = byCategory.get(c.id)
-      return { ...c, rows: withSerial(rows), summary: summarise(rows) }
-    }),
-  ]
-  const summaryRows = [
-    ...tabs.slice(1).map((tab) => ({ label: tab.label, ...tab.summary })),
-    { label: 'Total', ...tabs[0].summary },
-  ]
-  return { hasCategories, tabs, summaryRows }
-}
-
-/** Tabs with their counts ("All" first) from GET /reports/category/summary; same totals as buildCategoryReport. */
+/** One tab per category with its count (no "All" tab: it would list every row again) from GET /reports/category/summary. */
 export function categoryTabs(summary) {
   const byId = new Map((summary?.categories || []).map((c) => [c.id, c]))
-  const tabs = REPORT_CATEGORIES.map((c) => ({ ...c, count: byId.get(c.id)?.count || 0, summary: byId.get(c.id) || {} }))
-  return [{ id: 'all', label: 'All', sheet: 'All', count: tabs.reduce((sum, tab) => sum + tab.count, 0) }, ...tabs]
+  return REPORT_CATEGORIES.map((c) => ({ ...c, count: byId.get(c.id)?.count || 0, summary: byId.get(c.id) || {} }))
 }
 
-/** Sheets for the category workbook: Summary, All, then one per category. */
-export function categoryReportSheets(report) {
-  return [
-    { name: 'Summary', columns: CATEGORY_SUMMARY_COLUMNS, rows: report.summaryRows },
-    ...report.tabs.map((tab) => ({ name: tab.sheet, columns: CATEGORY_REPORT_COLUMNS, rows: tab.rows })),
-  ]
+/**
+ * The category workbook, filled as rows arrive: Summary, then one sheet per
+ * category (no "All" sheet: it would repeat every row). `book` from createWorkbook().
+ */
+export function categoryWorkbook(book) {
+  const summary = book.sheet('Summary', CATEGORY_SUMMARY_COLUMNS)
+  const tabs = new Map(REPORT_CATEGORIES.map((c) => [
+    c.id, { sheet: book.sheet(c.sheet, CATEGORY_REPORT_COLUMNS), totals: emptySummary(c.label) },
+  ]))
+  const total = emptySummary('Total')
+  return {
+    add(rows) {
+      const added = new Map()
+      for (const row of rows) {
+        const tab = tabs.get(row.reportCategory) ?? tabs.get('other')
+        addToSummary(tab.totals, row)
+        addToSummary(total, row)
+        if (!added.has(tab)) added.set(tab, [])
+        added.get(tab).push({ ...row, serial: tab.totals.count })
+      }
+      for (const [tab, tabRows] of added) tab.sheet.add(tabRows)
+    },
+    finish() {
+      summary.add([...[...tabs.values()].map((tab) => tab.totals), total])
+    },
+  }
 }

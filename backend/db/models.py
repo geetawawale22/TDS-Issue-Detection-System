@@ -308,6 +308,8 @@ class TrackedIssue(Base):
     line_item = Column(String(20), nullable=False, default="")
     doc_type = Column(String(10), nullable=True)
     category = Column(String(150), nullable=False)
+    # Further issue types on the same line, "||A||B||" (services/line_issues.py): one row per line.
+    other_categories = Column(Text, nullable=True)
     issue_type = Column(String(60), nullable=True)
     # Business sheet (short / excess / not_deducted / ldc / advance_* / ...), see services/report_category.py.
     report_category = Column(String(30), nullable=True, index=True)

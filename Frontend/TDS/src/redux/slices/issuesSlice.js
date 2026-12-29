@@ -715,7 +715,7 @@ export function selectDashboardIssues(state) {
     if (dashboardVendorNameFilter !== 'all' && issue.vendor !== dashboardVendorNameFilter) return false
     if (dashboardSectionFilter !== 'all' && issue.section !== dashboardSectionFilter) return false
     if (dashboardIssueTypeFilter !== 'all') {
-      const rowTypes = [issue.issueTypeLabel, issue.category, issue.issueType].filter(Boolean)
+      const rowTypes = [issue.issueTypeLabel, issue.category, issue.issueType, ...(issue.otherCategories || [])].filter(Boolean)
       if (!rowTypes.includes(dashboardIssueTypeFilter)) return false
     }
     return true

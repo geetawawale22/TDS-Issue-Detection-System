@@ -16,6 +16,7 @@ import Pagination from '@/components/Common/Pagination'
 import usePager from '@/hooks/usePager'
 import usePersistedState from '@/hooks/usePersistedState'
 import issuesService from '@/services/issuesService'
+import { getIssueTypeText } from '@/data/issueTypes'
 import { createCsv } from '@/utils/csvExport'
 import { formatCurrency, formatDate } from '@/utils/utils'
 import './IssueHistory.css'
@@ -179,7 +180,7 @@ const OPEN_ISSUE_CSV_COLUMNS = [
   { label: 'Applied Rate (%)', value: (r) => amount(r.appliedRate) },
   { label: 'Expected Rate (%)', value: (r) => amount(r.expectedRate) },
   { label: 'Tax Impact', value: (r) => amount(r.taxImpact) },
-  { label: 'Issue', value: (r) => r.category || '' },
+  { label: 'Issue', value: (r) => getIssueTypeText(r) },
   { label: 'Severity', value: (r) => r.severity || '' },
   { label: 'Tracking Status', value: (r) => trackingStatusLabel(r) },
   { label: 'Still Short (+) / Excess (−)', value: (r) => amount(r.remainingShortfall) },
@@ -656,7 +657,7 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
                 <td className="font-mono issue-history-small issue-history-num">{formatCurrency(row.taxImpact)}</td>
                 <td>
                   <span className={`issue-history-pill issue-history-pill--${row.severity === 'high' ? 'open' : 'partial'}`} title={row.description || undefined}>
-                    {row.category}
+                    {getIssueTypeText(row)}
                   </span>
                 </td>
                 <td className="issue-history-small">{formatDate(row.firstSeenAt)}</td>

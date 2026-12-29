@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from db.bulk import insert_rows
 from db.models import LedgerLine, ReportLine, TrackedIssue
-from services.report_category import RESOLVED, apply_resolutions
+from services.report_category import RESOLVED, apply_resolutions, refile_correct_ldc_row
 
 _CHUNK = 500
 # Lines looked at per backfill step.
@@ -92,6 +92,7 @@ def build_report_line(line: dict[str, Any], report: dict[str, Any]) -> dict[str,
     if raw.get("status") in ("issue", "corrected"):
         # Saved before resolutions; the issue history decides (refresh_report_state).
         raw["status"] = "issue"
+    refile_correct_ldc_row(raw)
     state = _state_of(raw)
     is_correction = report.get("rowKind") == "correction"
     return {
@@ -197,6 +198,7 @@ def apply_issue_state(row: dict[str, Any], issues: list[Any]) -> None:
 def current_row(report: dict[str, Any], issues: list[Any], counted: bool = True) -> dict[str, Any]:
     """One line's report row as it stands now (what the report shows)."""
     row = dict(report)
+    refile_correct_ldc_row(row)
     if row.get("status") in ("issue", "corrected"):
         row["status"] = "issue"
         apply_issue_state(row, issues)

@@ -39,6 +39,7 @@ from db.models import RuleRun, TrackedIssue
 from rules.doc_types import CLEARING_DOC_TYPES, PAYMENT_DOC_TYPES, TRANSFER_POSTING_DOC_TYPES
 from rules.tds_rule_engine import _get_financial_year
 from rules.transaction_model import local_amount_of
+from services.line_issues import pack_categories, unpack_categories
 
 # Rupee difference within which a correction counts as complete.
 AMOUNT_TOLERANCE = 1.0
@@ -338,6 +339,8 @@ _STICKY_RESOLUTIONS = {"REVERSED", "CORRECTION_POSTED"}
 # Resolutions a user made (Match SAP Rows, Not an Issue): later runs keep them
 # until the user undoes them in Correction Center.
 USER_RESOLUTIONS = ("MANUAL", "NOT_AN_ISSUE")
+# Resolutions a later run does not reopen by flagging the line again.
+KEPT_RESOLUTIONS = tuple(dict.fromkeys((*USER_RESOLUTIONS, *_STICKY_RESOLUTIONS)))
 
 
 def _keeps_earlier_resolution(previous: dict[str, Any]) -> bool:
@@ -384,6 +387,7 @@ def _entry_from_issue(issue: dict[str, Any], txn) -> dict[str, Any]:
         "line_item": line_item[:20],
         "doc_type": (str(txn.doc_type or "")[:10] or None),
         "category": str(issue.get("category") or "")[:150],
+        "other_categories": pack_categories(issue.get("otherCategories")),
         "issue_type": (str(issue.get("issueType") or "")[:60] or None),
         "report_category": (str(issue.get("reportCategory") or "")[:30] or None),
         "severity": (str(issue.get("severity") or "")[:10] or None),
@@ -422,7 +426,7 @@ def _row_dict(row) -> dict[str, Any]:
 
 # Fields of an issue that a later run may describe differently for the same line.
 _RELABEL_FIELDS = (
-    "issue_key", "category", "issue_type", "report_category", "severity", "section",
+    "issue_key", "category", "other_categories", "issue_type", "report_category", "severity", "section",
     "base_amount", "tds_amount", "applied_rate", "expected_rate", "tax_impact", "description",
 )
 
@@ -705,6 +709,9 @@ def track_rule_run(
         details.update({
             column: entry[column] for column in _REFRESHED_FIELDS if entry.get(column) is not None
         })
+        if not (existing[key]["status"] == "resolved" and existing[key]["resolution_type"] in KEPT_RESOLUTIONS):
+            # What the line raises now; an issue resolved for good keeps what it covered.
+            details["other_categories"] = entry["other_categories"]
         if details:
             detail_updates.append({"id": existing[key]["id"], **details})
     if detail_updates:
@@ -780,6 +787,7 @@ def tracked_issue_to_dict(row: TrackedIssue) -> dict[str, Any]:
         "localAmount": as_float(row.local_amount if row.local_amount is not None else row.document_amount),
         "debitCredit": row.debit_credit,
         "category": row.category,
+        "otherCategories": unpack_categories(row.other_categories),
         "issueType": row.issue_type,
         "reportCategory": row.report_category,
         "severity": row.severity,

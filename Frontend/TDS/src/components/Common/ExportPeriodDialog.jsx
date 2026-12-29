@@ -1,15 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { X, Download, FileSpreadsheet, FileText, CalendarDays } from 'lucide-react'
+import { X, FileSpreadsheet, CalendarDays } from 'lucide-react'
 import DateInput from '@/components/Common/DateInput'
 import {
   DATE_BASES, monthLabel, monthRange, monthsIn, rowsInPeriod,
 } from '@/utils/reportPeriod'
-
-const FORMATS = {
-  csv: { label: 'CSV', icon: Download },
-  excel: { label: 'Excel', icon: FileSpreadsheet },
-  pdf: { label: 'PDF', icon: FileText },
-}
 
 const MODES = [
   { id: 'month', label: 'Month' },
@@ -17,8 +11,8 @@ const MODES = [
   { id: 'all', label: 'All dates' },
 ]
 
-// Above this the browser cannot build the workbook (every row is on two sheets).
-export const MAX_EXCEL_ROWS = 100_000
+// One Excel sheet holds 1,048,576 rows at most; this many also stays a file Excel opens on an office laptop.
+export const MAX_EXCEL_ROWS = 500_000
 
 /**
  * Asked before every report export: which month or date range to export.
@@ -31,7 +25,7 @@ export const MAX_EXCEL_ROWS = 100_000
  * how far it has come until the promise settles.
  */
 export default function ExportPeriodDialog({
-  format, reportName, rows, source, initialPeriod, recordLabel = 'records', note, onCancel, onExport,
+  reportName, rows, source, initialPeriod, recordLabel = 'records', note, onCancel, onExport,
 }) {
   const [mode, setMode] = useState(initialPeriod?.mode ?? 'month')
   const [basis, setBasis] = useState(initialPeriod?.basis ?? 'postingDate')
@@ -106,7 +100,7 @@ export default function ExportPeriodDialog({
     else if (mode === 'range') count = rangeCount
     else count = source.total
   } else if (onServer && mode === 'month' && !serverMonths) count = null
-  const tooManyForExcel = onServer && format === 'excel' && count > MAX_EXCEL_ROWS
+  const tooManyForExcel = onServer && count > MAX_EXCEL_ROWS
   const exporting = exported != null
 
   async function startExport() {
@@ -127,12 +121,11 @@ export default function ExportPeriodDialog({
       setExported(null)
     }
   }
-  const { label: formatLabel, icon: FormatIcon } = FORMATS[format] ?? FORMATS.csv
 
   let hint = count == null ? 'Counting…' : `${count.toLocaleString()} ${recordLabel} in this period.`
   if (error) hint = error
   else if (exporting) hint = `Preparing the file… ${exported.toLocaleString()} of ${(count || 0).toLocaleString()} ${recordLabel}`
-  else if (tooManyForExcel) hint = `${count.toLocaleString()} ${recordLabel} are too many for one Excel file (limit ${MAX_EXCEL_ROWS.toLocaleString()}). Choose a shorter period, or export CSV.`
+  else if (tooManyForExcel) hint = `${count.toLocaleString()} ${recordLabel} are too many for one Excel file (limit ${MAX_EXCEL_ROWS.toLocaleString()}). Choose a shorter period.`
   else if (mode === 'month' && months.length === 0 && count != null) hint = 'No dated rows to export.'
   else if (mode === 'range' && (!from || !to)) hint = 'Choose both a from date and a to date.'
   else if (rangeInvalid) hint = 'The from date is after the to date.'
@@ -150,7 +143,7 @@ export default function ExportPeriodDialog({
       >
         <div className="report-modal-header">
           <div style={{ minWidth: 0 }}>
-            <h3 id="export-period-title" className="settings-card-title">Export {formatLabel}</h3>
+            <h3 id="export-period-title" className="settings-card-title">Export Excel</h3>
             <p className="report-modal-desc">{reportName}{note ? ` · ${note}` : ''}</p>
           </div>
           <button className="issue-drawer-close" onClick={onCancel} aria-label="Close">
@@ -218,7 +211,7 @@ export default function ExportPeriodDialog({
             disabled={!period || rangeInvalid || !count || tooManyForExcel || exporting}
             onClick={startExport}
           >
-            <FormatIcon size={12} />{exporting ? 'Exporting…' : `Export ${formatLabel}`}
+            <FileSpreadsheet size={12} />{exporting ? 'Exporting…' : 'Export Excel'}
           </button>
         </div>
       </div>

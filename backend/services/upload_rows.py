@@ -163,7 +163,7 @@ def build_upload_rows(run_id: int, seq_start: int, validation_rows: list[dict[st
         sections = [row.get("section"), row.get("legacySection"), row.get("ruleSection"), row.get("newSection")]
         types = set()
         for issue in row_issues:
-            types.update(filter(None, (display_issue_type(issue), issue.get("category"), issue.get("issueTypeLabel"), issue.get("issueType"))))
+            types.update(filter(None, (display_issue_type(issue), issue.get("category"), issue.get("issueTypeLabel"), issue.get("issueType"), *(issue.get("otherCategories") or []))))
         doc_type = str(row.get("docType") or "").strip().upper()
         mappings.append({
             "run_id": run_id,
