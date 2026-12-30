@@ -330,6 +330,7 @@ class TrackedIssue(Base):
     local_amount = Column(Numeric(18, 2), nullable=True)  # SAP Local_Amount (company currency)
     debit_credit = Column(String(1), nullable=True)
     profit_center = Column(String(50), nullable=True)
+    user_name = Column(String(100), nullable=True)  # SAP user who posted the document
     description = Column(Text, nullable=True)
 
     status = Column(String(20), nullable=False, default="open", index=True)

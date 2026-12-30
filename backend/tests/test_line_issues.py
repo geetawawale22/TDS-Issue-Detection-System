@@ -28,7 +28,7 @@ def _txn(line="001", tax_type="CI"):
     return SimpleNamespace(
         company_code="1001", fiscal_year="2026", doc_number="2510967340", line_item_number=line, posting_date=date(2026, 1, 7),
         withholding_tax_type=tax_type, withholding_tax_code="C1", doc_type="KR", vendor_code="V1", vendor_name="Vendor",
-        vendor_pan=None, bill_amount=-1000.0, local_amount=-1000.0, debit_credit="H", profit_center=None,
+        vendor_pan=None, bill_amount=-1000.0, local_amount=-1000.0, debit_credit="H", profit_center=None, user_name=None,
         reversal_document=None, invoice_reference_document=None, invoice_reference_fiscal_year=None, tds_deducted_amount=0.0,
     )
 

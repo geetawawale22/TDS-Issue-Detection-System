@@ -883,6 +883,7 @@ def ledger_event(txn, event_type: str, tds_note: str | None) -> dict[str, Any]:
         "postingDate": txn.posting_date.isoformat() if txn.posting_date else "—",
         "glAccount": txn.gl_account or "—",
         "profitCenter": txn.profit_center or "—",
+        "userName": txn.user_name or "—",
         "debitCredit": txn.debit_credit or "—",
         "amount": float(txn.bill_amount or 0.0),
         "localAmount": local_amount_of(txn),
@@ -1300,6 +1301,7 @@ def _transaction_issue(issue_id: int, txn, rule_issue) -> dict[str, Any]:
         "ruleSection": rule_issue.expected_section or txn.expected_tds_section or txn.tds_deducted_section,
         "glAccount": txn.gl_account,
         "profitCenter": txn.profit_center,
+        "userName": txn.user_name,
         "source": "GL" if txn.expected_tds_section or txn.gl_tds_applicability else "SAP",
         "localAmount": local_amount_of(txn),
         "baseAmount": base_amount,
@@ -1447,6 +1449,7 @@ def _transaction_validation_row(txn, status: str, reason: str, row_index: int, t
         "vendorId": txn.vendor_code or "—",
         "vendorPan": txn.vendor_pan or "—",
         "profitCenter": txn.profit_center,
+        "userName": txn.user_name,
         "section": _threshold_section_for_transaction(txn),
         # Old and new Act section, so the table can show both.
         "legacySection": txn.tds_legacy_section or txn.tds_deducted_section,

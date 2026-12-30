@@ -168,7 +168,7 @@ function deductedRate(row) {
 
 // Same columns, in the same order, as the business workbook ("TDS Devlopement
 // IT"), except Person and PO Number, which Mahindra's SAP data does not carry;
-// Line Item, Tax Code, LDC Certificate, Status, Linked Doc and Issue Type are added.
+// User Name, Line Item, Tax Code, LDC Certificate, Status, Linked Doc and Issue Type are added.
 // Used for the on-screen table and every Excel sheet. `numeric` columns
 // sort and align as numbers; `wide` columns wrap.
 // `tone` colours a group's columns, on screen (Common.css) and in Excel (utils/xlsxWriter.js).
@@ -187,6 +187,7 @@ export const CATEGORY_REPORT_COLUMNS = [
   { id: 'basicAmount', label: 'Basic Amount', value: (r) => moneyText(magnitude(r.baseAmount)), excelValue: (r) => amountCell(magnitude(r.baseAmount)), numeric: true },
   { id: 'postingDate', label: 'Posting Date', value: (r) => formatDate(r.postingDate || r.date), sortValue: (r) => r.postingDate || r.date || '' },
   { id: 'docType', label: 'Document Type', value: (r) => blank(r.docType) },
+  { id: 'userName', label: 'User Name', value: (r) => blank(r.userName) },
   { id: 'docNo', label: 'Document No.', value: (r) => blank(r.docNo) },
   { id: 'lineItem', label: 'Line Item', value: (r) => blank(r.lineItem) },
   { id: 'taxCode', label: 'Tax Code', value: (r) => blank(r.withholdingTaxCode) },

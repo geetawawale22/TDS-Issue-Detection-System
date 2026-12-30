@@ -405,6 +405,7 @@ def _entry_from_issue(issue: dict[str, Any], txn) -> dict[str, Any]:
         "local_amount": _num(local_amount_of(txn)),
         "debit_credit": _side(txn.debit_credit, txn.bill_amount),
         "profit_center": (str(txn.profit_center or "")[:50] or None),
+        "user_name": (str(txn.user_name or "")[:100] or None),
         "description": issue.get("description"),
     }
 
@@ -697,7 +698,7 @@ def track_rule_run(
         db.bulk_update_mappings(TrackedIssue, updates)
     if relabels:
         db.bulk_update_mappings(TrackedIssue, relabels)
-    # Details added after an issue was first saved (profit center, report category) are
+    # Details added after an issue was first saved (profit center, user name, report category) are
     # filled in whenever a later file raises it again; how the rules describe the
     # issue (text, section, rate, amounts, severity) is refreshed to the latest
     # run, so a rule improvement reaches issues saved before it.
@@ -705,7 +706,7 @@ def track_rule_run(
     for key, entry in current.items():
         if key not in existing:
             continue
-        details = {column: entry[column] for column in ("profit_center", "report_category") if entry.get(column)}
+        details = {column: entry[column] for column in ("profit_center", "user_name", "report_category") if entry.get(column)}
         details.update({
             column: entry[column] for column in _REFRESHED_FIELDS if entry.get(column) is not None
         })
@@ -783,6 +784,7 @@ def tracked_issue_to_dict(row: TrackedIssue) -> dict[str, Any]:
         "lineItem": row.line_item or None,
         "docType": row.doc_type,
         "profitCenter": row.profit_center,
+        "userName": row.user_name,
         "documentAmount": as_float(row.document_amount),
         "localAmount": as_float(row.local_amount if row.local_amount is not None else row.document_amount),
         "debitCredit": row.debit_credit,

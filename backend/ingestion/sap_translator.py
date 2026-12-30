@@ -26,6 +26,7 @@ COLUMN_ALIASES = {
     ),
     "gl_account": ("GL", "GL_Account"),
     "profit_center": ("Profit_Center", "Profit Center", "ProfitCenter", "Profit_Centre", "PRCTR"),
+    "user_name": ("user_name", "User_Name", "UserName", "USNAM"),
     "gl_description": ("GL_Description", "GLDescription", "GL_Desc"),
     "gl_account_description": ("GL_Account_Description", "GLAccountDescription", "GL_Account_Desc"),
     "description": ("Description", "Line_Item_Text", "Item_Text", "SGTXT"),
@@ -547,6 +548,7 @@ def build_transactions_from_sap_rows(raw_rows: List[dict]) -> List[Transaction]:
             po_no=str(get("po_no") or "").strip() or None,
             company_code=str(get("company_code") or "").strip() or None,
             profit_center=_code_text(get("profit_center")),
+            user_name=_code_text(get("user_name")),
             fiscal_year=str(get("fiscal_year") or "").strip() or None,
 
             vendor_code=str(get("vendor_code") or ""),
@@ -684,6 +686,7 @@ def build_transactions_from_sap_export(raw_rows: List[dict]) -> List[Transaction
             po_no=str(get("po_no") or "").strip() or None,
             company_code=str(get("company_code") or "").strip() or None,
             profit_center=_code_text(get("profit_center")),
+            user_name=_code_text(get("user_name")),
             fiscal_year=str(get("fiscal_year") or "").strip() or None,
 
             vendor_code=str(get("vendor_code") or ""),

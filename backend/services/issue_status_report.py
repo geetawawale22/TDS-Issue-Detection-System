@@ -22,7 +22,7 @@ STATUS_GROUPS = ("open", "partial", "resolved")
 SORT_COLUMNS = {
     "companyCode": TrackedIssue.company_code, "vendorCode": TrackedIssue.vendor_code, "vendorName": TrackedIssue.vendor_name,
     "pan": TrackedIssue.vendor_pan, "docNo": TrackedIssue.doc_no, "lineItem": TrackedIssue.line_item,
-    "docType": TrackedIssue.doc_type, "postingDate": TrackedIssue.posting_date, "section": TrackedIssue.section,
+    "docType": TrackedIssue.doc_type, "userName": TrackedIssue.user_name, "postingDate": TrackedIssue.posting_date, "section": TrackedIssue.section,
     "reportCategory": TrackedIssue.report_category, "issue": TrackedIssue.category, "severity": TrackedIssue.severity,
     "baseAmount": func.abs(TrackedIssue.base_amount), "tdsAmount": func.abs(TrackedIssue.tds_amount),
     "expectedRate": TrackedIssue.expected_rate, "taxImpact": TrackedIssue.tax_impact,

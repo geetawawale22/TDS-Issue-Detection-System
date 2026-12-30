@@ -106,6 +106,7 @@ export const ISSUE_STATUS_COLUMNS = [
   { id: 'docNo', label: 'Document No.', value: (r) => r.docNo || '' },
   { id: 'lineItem', label: 'Line Item', value: (r) => r.lineItem || '' },
   { id: 'docType', label: 'Document Type', value: (r) => r.docType || '' },
+  { id: 'userName', label: 'User Name', value: (r) => r.userName || '' },
   { id: 'postingDate', label: 'Posting Date', value: (r) => (r.postingDate ? formatDate(r.postingDate) : ''), sortValue: (r) => r.postingDate || '' },
   { id: 'section', label: 'Section', value: (r) => r.section || '' },
   { id: 'reportCategory', label: 'Issue Category', value: (r) => (r.reportCategory ? reportCategoryLabel(r.reportCategory) : '') },

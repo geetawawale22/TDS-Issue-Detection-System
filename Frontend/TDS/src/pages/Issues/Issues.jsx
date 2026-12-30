@@ -1082,6 +1082,7 @@ export default function Issues({ initialView = 'all', filtersFirst = false, befo
     // { key: 'poNo', header: 'PO No.', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{r.poNo || r.poNumber || '-'}</span> },
     { key: 'section', header: 'Section', render: (r) => <SectionCell issue={r} /> },
     { key: 'profitCenter', header: 'Profit Center', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{r.profitCenter || '—'}</span> },
+    { key: 'userName', header: 'User Name', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{r.userName || '—'}</span> },
     { key: 'localAmount', header: 'Local Amt', cellClassName: 'data-table-amount', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(localAmountOf(r))}</span> },
     { key: 'baseAmount', header: 'Base Amt', cellClassName: 'data-table-amount', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.baseAmount)}</span> },
     { key: 'tdsAmount', header: 'TDS (₹)', cellClassName: 'data-table-amount', render: (r) => <span className="font-mono" style={{ fontSize: 11.5 }}>{formatCurrency(r.tdsAmount)}</span> },

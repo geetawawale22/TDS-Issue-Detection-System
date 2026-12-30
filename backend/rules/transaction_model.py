@@ -35,6 +35,7 @@ class Transaction(BaseModel):
     # --- GL / Nature of Transaction ---
     gl_account: Optional[str] = None
     profit_center: Optional[str] = None  # PRCTR, per line item
+    user_name: Optional[str] = None  # SAP user who posted the document; display only, never read by the rules
     gl_description: Optional[str] = None
     # SAP GL_Account_Description (e.g. 'Sundry Creditors - Expenses/Services'):
     # shown in the GL Ledger only, never read by the rules.

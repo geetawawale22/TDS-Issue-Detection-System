@@ -175,6 +175,7 @@ const OPEN_ISSUE_CSV_COLUMNS = [
   { label: 'Posting Date', value: (r) => (r.postingDate ? formatDate(r.postingDate) : '') },
   { label: 'Section', value: (r) => r.section || '' },
   { label: 'Profit Center', value: (r) => r.profitCenter || '' },
+  { label: 'User Name', value: (r) => r.userName || '' },
   { label: 'Base Amount', value: (r) => amount(r.baseAmount) },
   { label: 'TDS Amount', value: (r) => amount(r.tdsAmount == null ? null : Math.abs(Number(r.tdsAmount) || 0)) },
   { label: 'Applied Rate (%)', value: (r) => amount(r.appliedRate) },
@@ -621,6 +622,7 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
               <th>Posting Date</th>
               <th>Section</th>
               <th>Profit Center</th>
+              <th>User Name</th>
               <th>Local Amt</th>
               <th>Base Amt</th>
               <th>TDS (₹)</th>
@@ -650,6 +652,7 @@ export default function IssueHistory({ mode = 'both', initialStatus = 'resolved'
                 <td className="issue-history-small">{row.postingDate ? formatDate(row.postingDate) : '—'}</td>
                 <td className="font-mono issue-history-small">{row.section || '—'}</td>
                 <td className="font-mono issue-history-small">{row.profitCenter || '—'}</td>
+                <td className="font-mono issue-history-small">{row.userName || '—'}</td>
                 <td className="font-mono issue-history-small issue-history-num">{row.localAmount != null ? formatCurrency(row.localAmount) : '—'}</td>
                 <td className="font-mono issue-history-small issue-history-num">{row.baseAmount != null ? formatCurrency(row.baseAmount) : '—'}</td>
                 <td className="font-mono issue-history-small issue-history-num">{formatCurrency(Math.abs(Number(row.tdsAmount) || 0))}</td>
